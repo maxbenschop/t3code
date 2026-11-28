@@ -20,6 +20,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as BoardFlowReactor from "./BoardFlowReactor.ts";
 import * as IssueService from "./IssueService.ts";
+import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const THREAD_ID = ThreadId.make("thread-1");
 const WORKER_ID = ThreadId.make("worker-1");
@@ -88,7 +89,6 @@ const layerFor = (world: World) =>
             title: "the header",
             displayKey: input.key,
             state: { name: world.states.get(input.key) },
-            labels: world.labels.map((name) => ({ name })),
             comments: world.comments.map((body, index) => ({
               body,
               createdAt: `2026-11-28T10:00:0${index}.000Z`,
@@ -111,6 +111,16 @@ const layerFor = (world: World) =>
             return { alreadyLinked: false };
           }),
         linkedThreads: () => Effect.succeed({ threads: [{ id: WORKER_ID }] } as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(IssueTrackerRegistry.IssueTrackerRegistry)({
+        get: () =>
+          ({
+            kind: BOARD_TRACKER_KIND,
+            scopeFor: () => Effect.succeed(null),
+            storedLabels: () => Effect.succeed(world.labels),
+          }) as never,
       }),
     ),
     Layer.provide(

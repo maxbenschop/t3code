@@ -198,7 +198,7 @@ export function BoardIssuePanel({
           {issue !== null ? (
             <div className="flex h-full min-h-0 flex-col">
               {entry === null ? null : (
-                <div className="flex shrink-0 items-center justify-end gap-1 border-b px-3 py-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-4 py-1.5">
                   {renderActions(entry)}
                 </div>
               )}

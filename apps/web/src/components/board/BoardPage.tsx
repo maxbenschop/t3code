@@ -570,7 +570,8 @@ export function BoardPage() {
           labels: withBoardField(
             picked.labels.map((label) => label.name),
             "autopilot",
-            autopilot,
+            // Leaving it out would keep what is stored, so off is said outright.
+            autopilot ?? "off",
           ),
           assignees: [boardAgentName(plan.modelSelection.model)],
         },
@@ -960,19 +961,21 @@ export function BoardPage() {
                   </Button>
                 </>
               ) : null}
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={handingOff.has(boardCardId(issue))}
-                onClick={() => {
-                  // A draft opens the thread instead, which leaves the board anyway.
-                  if (closesPanel && handOff.autoSend) closeBoardIssue(issue);
-                  void startThread(issue, true);
-                }}
-              >
-                <BotIcon aria-hidden />
-                <T>Hand to agent</T>
-              </Button>
+              {canBoardReview(issue) ? null : (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={handingOff.has(boardCardId(issue))}
+                  onClick={() => {
+                    // A draft opens the thread instead, which leaves the board anyway.
+                    if (closesPanel && handOff.autoSend) closeBoardIssue(issue);
+                    void startThread(issue, true);
+                  }}
+                >
+                  <BotIcon aria-hidden />
+                  <T>Hand to agent</T>
+                </Button>
+              )}
             </>
           )}
         />

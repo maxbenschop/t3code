@@ -37,7 +37,9 @@ import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
+import { isBoardIssueTracker } from "./BoardIssueTracker.ts";
 import * as IssueService from "./IssueService.ts";
+import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 /** What a linked thread just did, as far as a board cares. */
 export type BoardFlowSignal = "working" | "finished" | "closed";
@@ -100,6 +102,14 @@ const make = Effect.gen(function* () {
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
+  const boardTracker = (yield* IssueTrackerRegistry.IssueTrackerRegistry).get(BOARD_TRACKER_KIND);
+  /** Read from the board itself: an issue's own view leaves its bookkeeping labels out. */
+  const autopilotOf = (reference: IssueRef) =>
+    isBoardIssueTracker(boardTracker)
+      ? boardTracker
+          .storedLabels(reference)
+          .pipe(Effect.map((labels) => boardAutopilotOf(labels.map((name) => ({ name })))))
+      : Effect.succeed(null);
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
 
@@ -143,7 +153,7 @@ const make = Effect.gen(function* () {
     run: OrchestrationV2Run,
     issue: { readonly reference: IssueRef; readonly detail: IssueDetail },
   ) {
-    if (boardAutopilotOf(issue.detail.labels) === null) return;
+    if ((yield* autopilotOf(issue.reference)) === null) return;
     const changes = reviewsOf(issue.detail).filter((review) => review.verdict === "changes");
     if (changes.length >= BOARD_AUTOPILOT_MAX_ROUNDS) return yield* standDown(issue.reference);
     yield* threadLaunch.launch({
@@ -189,7 +199,7 @@ const make = Effect.gen(function* () {
     const latest = reviews.at(-1);
     // Only a card still waiting on this review is placed: one a person moved meanwhile stays.
     if (latest === undefined || detail.state.name !== "In Review") return;
-    const autopilot = boardAutopilotOf(detail.labels);
+    const autopilot = yield* autopilotOf(reference);
     if (latest.verdict === "approve") {
       if (autopilot === "done") yield* issues.setState({ ...reference, state: "Done" });
       return;

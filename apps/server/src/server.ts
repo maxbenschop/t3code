@@ -772,6 +772,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   BoardFlowReactor.layerStarted.pipe(
     Layer.provide(layerThreadIssueService),
     Layer.provide(layerIssueService),
+    Layer.provide(IssueTrackerRegistry.layer),
     Layer.provide(ProjectionStoreV2.layer),
   ),
   Layer.effectDiscard(

@@ -108,6 +108,39 @@ export function boardImportLabel(source: { readonly scope: string; readonly key:
   return `${IMPORT_LABEL_PREFIX}${source.scope.toLowerCase()}#${source.key}`;
 }
 
+/** Asks for an issue's autopilot to be turned off; a request, never stored. */
+const BOARD_AUTOPILOT_OFF_LABEL = `${AUTOPILOT_LABEL_PREFIX}off`;
+
+/**
+ * Which piece of the board's own bookkeeping a label is, if any. These are not tags somebody
+ * chose, so an issue's own view leaves them out and editing its labels cannot drop them.
+ */
+export function boardInternalLabelKind(name: string): "imported" | "autopilot" | null {
+  const lowered = name.toLowerCase();
+  if (lowered.startsWith(IMPORT_LABEL_PREFIX)) return "imported";
+  if (lowered.startsWith(AUTOPILOT_LABEL_PREFIX)) return "autopilot";
+  return null;
+}
+
+/**
+ * The labels to store when an issue's are replaced: bookkeeping the new set does not mention
+ * stays, a mention replaces its kind, and the off request clears autopilot.
+ */
+export function boardLabelsToStore(
+  stored: ReadonlyArray<string>,
+  incoming: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const mentioned = new Set(incoming.map(boardInternalLabelKind));
+  const kept = stored.filter((label) => {
+    const kind = boardInternalLabelKind(label);
+    return kind !== null && !mentioned.has(kind);
+  });
+  return [
+    ...incoming.filter((label) => label.toLowerCase() !== BOARD_AUTOPILOT_OFF_LABEL),
+    ...kept,
+  ];
+}
+
 /** Whether a label carries a board field rather than being a tag somebody chose. */
 export function isBoardFieldLabel(name: string): boolean {
   return [

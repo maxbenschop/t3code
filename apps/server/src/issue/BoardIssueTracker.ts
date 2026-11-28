@@ -14,6 +14,8 @@ import {
   BOARD_PRIORITY_COLORS,
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
+  boardInternalLabelKind,
+  boardLabelsToStore,
   boardPriorityLabel,
   boardPriorityOf,
   IsoDateTime,
@@ -79,6 +81,11 @@ const STARTER_LABELS: ReadonlyArray<IssueLabel> = [
 
 /** A board tracker also mints the scope a project's issues live in. */
 export interface BoardIssueTrackerApi extends IssueTrackerApi {
+  /** Every label an issue carries, the board's own bookkeeping included, which `getIssue` omits. */
+  readonly storedLabels: (input: {
+    readonly scope: string;
+    readonly key: string;
+  }) => Effect.Effect<ReadonlyArray<string>>;
   /** Null when the board database cannot be read, which leaves the project without a board. */
   readonly scopeFor: (project: {
     readonly id: string;
@@ -217,6 +224,11 @@ export const make = Effect.gen(function* () {
     kind: BOARD_TRACKER_KIND,
     capabilities: CAPABILITIES,
 
+    storedLabels: (input) =>
+      requireIssue("getIssue", input).pipe(
+        Effect.map((row) => row.labels),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      ),
     scopeFor: (project) =>
       store.scopeFor(project).pipe(
         Effect.tapError((error) =>
@@ -269,8 +281,11 @@ export const make = Effect.gen(function* () {
         { concurrency: 2 },
       ).pipe(Effect.mapError(storeFailed("getIssue")));
       const last = comments.at(-1);
+      const summary = toSummary(row);
       return {
-        ...toSummary(row),
+        ...summary,
+        // An issue's own view shows the tags somebody chose, not the board's bookkeeping.
+        labels: summary.labels.filter((label) => boardInternalLabelKind(label.name) === null),
         body: row.body,
         viewer,
         viewerPermissions: VIEWER_PERMISSIONS,
@@ -363,7 +378,10 @@ export const make = Effect.gen(function* () {
     update: Effect.fn("BoardIssueTracker.update")(function* (input) {
       const row = yield* requireIssue("update", input);
       const title = input.title?.trim();
-      const labels = input.labels === undefined ? undefined : named(input.labels);
+      const labels =
+        input.labels === undefined
+          ? undefined
+          : named(boardLabelsToStore(row.labels, input.labels));
       const assignees = input.assignees === undefined ? undefined : named(input.assignees);
       yield* store
         .update({
@@ -419,7 +437,7 @@ export const make = Effect.gen(function* () {
         ...BOARD_PRIORITIES.map(boardPriorityLabel),
         ...STARTER_LABELS.map((label) => label.name),
         ...rows.flatMap((row) => row.labels),
-      ];
+      ].filter((label) => boardInternalLabelKind(label) === null);
       return {
         labels: named(offered).map((name) => ({
           name,

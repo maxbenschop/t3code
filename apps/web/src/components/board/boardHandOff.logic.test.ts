@@ -1,4 +1,5 @@
 import {
+  boardLabelsToStore,
   boardReviewPrompt,
   boardReviewVerdict,
   type ModelSelection,
@@ -111,5 +112,29 @@ describe("boardReviewVerdict", () => {
   it("takes no other comment for a review", () => {
     expect(boardReviewVerdict("I think the verdict: approve is wrong")).toBeNull();
     expect(boardReviewVerdict("Looks good to me")).toBeNull();
+  });
+});
+
+describe("boardLabelsToStore", () => {
+  const stored = ["bug", "imported:acme/web#4", "autopilot:review"];
+
+  it("keeps the board's bookkeeping when somebody edits an issue's tags", () => {
+    expect(boardLabelsToStore(stored, ["enhancement"])).toEqual([
+      "enhancement",
+      "imported:acme/web#4",
+      "autopilot:review",
+    ]);
+  });
+
+  it("replaces autopilot when it is named, and clears it when asked to", () => {
+    expect(boardLabelsToStore(stored, ["bug", "autopilot:done"])).toEqual([
+      "bug",
+      "autopilot:done",
+      "imported:acme/web#4",
+    ]);
+    expect(boardLabelsToStore(stored, ["bug", "autopilot:off"])).toEqual([
+      "bug",
+      "imported:acme/web#4",
+    ]);
   });
 });
