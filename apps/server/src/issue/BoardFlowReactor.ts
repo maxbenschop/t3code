@@ -3,11 +3,20 @@
  * it hands over, done when the thread settles or its pull request merges. Only board issues move.
  */
 import {
+  BOARD_AUTOPILOT_MAX_ROUNDS,
   BOARD_REVIEW_MESSAGE_PREFIX,
   BOARD_TRACKER_KIND,
+  boardAutopilotOf,
+  boardFixPrompt,
+  boardReviewPrompt,
+  boardReviewTitle,
+  boardReviewVerdict,
+  CommandId,
+  isBoardReviewTitle,
+  MessageId,
   type BoardStateName,
+  type IssueDetail,
   type IssueRef,
-  type MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -24,6 +33,8 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as IssueService from "./IssueService.ts";
 
@@ -88,17 +99,121 @@ const make = Effect.gen(function* () {
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
+  const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+
+  /** Moves the thread's board issues, and answers with the ones it moved and where to. */
   const advance = Effect.fn("BoardFlowReactor.advance")(function* (
     thread: OrchestrationV2AppThread,
     signal: BoardFlowSignal,
   ) {
+    const moved: Array<{ reference: IssueRef; detail: IssueDetail; to: BoardStateName }> = [];
     for (const link of boardLinks(thread)) {
       const reference = referenceOf(link);
       // The board is a local read; skipping the shared copy means a drag a moment ago counts.
       const detail = yield* issues.detail({ ...reference, refresh: true });
       const target = boardFlowTarget(signal, detail.state.name);
-      if (target !== null) yield* issues.setState({ ...reference, state: target });
+      if (target === null) continue;
+      yield* issues.setState({ ...reference, state: target });
+      moved.push({ reference, detail, to: target });
     }
+    return moved;
+  });
+
+  const reviewsOf = (detail: IssueDetail) =>
+    detail.comments.flatMap((comment) => {
+      const verdict = boardReviewVerdict(comment.body);
+      return verdict === null ? [] : [{ verdict, at: comment.createdAt }];
+    });
+
+  /** Says on the issue why the board stopped carrying it, for whoever picks it up. */
+  const standDown = (reference: IssueRef) =>
+    issues.comment({
+      ...reference,
+      body: `Autopilot stopped: ${BOARD_AUTOPILOT_MAX_ROUNDS} reviews asked for changes and the work has not passed. A person needs to look at this.`,
+    });
+
+  /**
+   * Starts an independent reviewer on an autopilot issue that just reached review. It runs
+   * where the work was done, on the worker's model, and has seen none of its conversation.
+   */
+  const reviewOnAutopilot = Effect.fn("BoardFlowReactor.reviewOnAutopilot")(function* (
+    worker: OrchestrationV2AppThread,
+    run: OrchestrationV2Run,
+    issue: { readonly reference: IssueRef; readonly detail: IssueDetail },
+  ) {
+    if (boardAutopilotOf(issue.detail.labels) === null) return;
+    const changes = reviewsOf(issue.detail).filter((review) => review.verdict === "changes");
+    if (changes.length >= BOARD_AUTOPILOT_MAX_ROUNDS) return yield* standDown(issue.reference);
+    yield* threadLaunch.launch({
+      // Named after the run it reviews, so a replayed event starts no second reviewer.
+      commandId: CommandId.make(`board-review:${run.id}:${issue.reference.key}`),
+      projectId: worker.projectId,
+      title: boardReviewTitle(issue.detail),
+      titleRenamed: true,
+      modelSelection: worker.modelSelection,
+      runtimeMode: worker.runtimeMode,
+      interactionMode: "default",
+      workspaceStrategy:
+        worker.worktreePath === null
+          ? { type: "root" }
+          : { type: "existing_worktree", worktreePath: worker.worktreePath },
+      initialMessage: { text: boardReviewPrompt(issue.detail), attachments: [] },
+      createdBy: "system",
+      creationSource: "server",
+    });
+  });
+
+  /**
+   * Places an issue from its reviewer's verdict, so that does not rest on the reviewer
+   * remembering to. Changes send it back to Todo, and on autopilot back to the agent that did
+   * the work; a pass closes it when autopilot may, and otherwise waits for a person.
+   */
+  const afterReview = Effect.fn("BoardFlowReactor.afterReview")(function* (
+    reviewer: OrchestrationV2AppThread,
+    run: OrchestrationV2Run,
+  ) {
+    const { messages } = yield* projections.getThreadRecords(reviewer.id, ["messages"], {
+      messageIds: [run.userMessageId],
+    });
+    const text = messages.map((message) => message.text).join("\n");
+    if (!text.startsWith(BOARD_REVIEW_MESSAGE_PREFIX)) return;
+    const key = boardKeysIn(text.split("\n", 1)[0] ?? "")[0];
+    if (key === undefined) return;
+    const scope = yield* issues.projectScope(reviewer.projectId, { key });
+    if (scope.tracker !== BOARD_TRACKER_KIND) return;
+    const reference = { ...scope, key };
+    const detail = yield* issues.detail({ ...reference, refresh: true });
+    const reviews = reviewsOf(detail).toSorted((a, b) => a.at.localeCompare(b.at));
+    const latest = reviews.at(-1);
+    // Only a card still waiting on this review is placed: one a person moved meanwhile stays.
+    if (latest === undefined || detail.state.name !== "In Review") return;
+    const autopilot = boardAutopilotOf(detail.labels);
+    if (latest.verdict === "approve") {
+      if (autopilot === "done") yield* issues.setState({ ...reference, state: "Done" });
+      return;
+    }
+    yield* issues.setState({ ...reference, state: "Todo" });
+    if (autopilot === null) return;
+    if (
+      reviews.filter((review) => review.verdict === "changes").length >= BOARD_AUTOPILOT_MAX_ROUNDS
+    ) {
+      return yield* standDown(reference);
+    }
+    const { threads } = yield* threadIssues.linkedThreads(reference);
+    const worker = threads.find((thread) => thread.id !== reviewer.id);
+    if (worker === undefined) return;
+    yield* threadManagement.sendToThread({
+      projectId: reviewer.projectId,
+      commandId: CommandId.make(`board-fix:${run.id}`),
+      threadId: worker.id,
+      messageId: MessageId.make(`board-fix:${run.id}`),
+      text: boardFixPrompt(key),
+      attachments: [],
+      mode: "queue",
+      createdBy: "system",
+      creationSource: "server",
+    });
   });
 
   /** Links the board issues the run's message names, in the thread's own project. */
@@ -158,13 +273,18 @@ const make = Effect.gen(function* () {
         working.delete(event.threadId);
         if (status !== "completed") return;
         const thread = yield* projections.findThread(event.threadId);
-        if (thread === null || boardLinks(thread).length === 0) return;
+        if (thread === null) return;
+        if (isBoardReviewTitle(thread.title)) return yield* afterReview(thread, event.payload);
+        if (boardLinks(thread).length === 0) return;
         // An agent that stopped to ask something has not handed its work over.
         const { runtimeRequests } = yield* projections.getThreadRecords(event.threadId, [
           "runtimeRequests",
         ]);
         if (runtimeRequests.some((request) => request.status === "pending")) return;
-        return yield* advance(thread, "finished");
+        for (const issue of yield* advance(thread, "finished")) {
+          if (issue.to === "In Review") yield* reviewOnAutopilot(thread, event.payload, issue);
+        }
+        return;
       }
       if (event.type === "thread.issue-synced") {
         // Linked mid-run, by the agent or by hand: the work is already under way.
@@ -173,7 +293,8 @@ const make = Effect.gen(function* () {
       }
       if (event.type === "thread.settled") {
         working.delete(event.threadId);
-        return yield* advance(event.payload, "closed");
+        yield* advance(event.payload, "closed");
+        return;
       }
       if (event.type === "thread.pull-request-synced") {
         const merged = (event.payload.pullRequests ?? []).some(

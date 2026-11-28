@@ -2,6 +2,7 @@ import { useDraggable } from "@dnd-kit/core";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import {
   BOARD_PRIORITIES,
+  boardAutopilotOf,
   boardCycleOf,
   boardPriorityOf,
   isBoardFieldLabel,
@@ -15,6 +16,7 @@ import {
   MessagesSquareIcon,
   MinusIcon,
   RefreshCwIcon,
+  RepeatIcon,
   ScanSearchIcon,
   SignalHighIcon,
   SignalLowIcon,
@@ -73,6 +75,7 @@ function BoardCardBody({
   const gt = useGT();
   const priority = boardPriorityOf(entry.labels);
   const cycle = boardCycleOf(entry.labels);
+  const autopilot = boardAutopilotOf(entry.labels);
   const tags = entry.labels.filter((label) => !isBoardFieldLabel(label.name));
   const presentation = priority === null ? null : BOARD_PRIORITY_PRESENTATION[priority];
   // Another tracker's card wears that tracker's mark where a board card shows its priority.
@@ -102,8 +105,22 @@ function BoardCardBody({
         {showProject ? <span className="truncate">· {entry.projectTitle}</span> : null}
       </span>
       <span className="line-clamp-3 text-sm text-foreground">{entry.title}</span>
-      {tags.length > 0 || cycle !== null ? (
+      {tags.length > 0 || cycle !== null || autopilot !== null ? (
         <span className="flex min-w-0 flex-wrap items-center gap-1">
+          {autopilot === null ? null : (
+            <Badge size="sm" variant="outline">
+              <RepeatIcon aria-hidden />
+              <span className="truncate">
+                {autopilot === "done" ? (
+                  <T context="an issue the board reviews, fixes and closes by itself">
+                    Auto to done
+                  </T>
+                ) : (
+                  <T context="an issue the board reviews and fixes by itself">Auto review</T>
+                )}
+              </span>
+            </Badge>
+          )}
           {cycle === null ? null : (
             <Badge size="sm" variant="outline">
               <RefreshCwIcon aria-hidden />

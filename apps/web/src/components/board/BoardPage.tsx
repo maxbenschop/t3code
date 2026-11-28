@@ -13,10 +13,14 @@ import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  BOARD_AUTOPILOT_MODES,
   BOARD_DEFAULT_STATE,
   BOARD_TRACKER_HOST,
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
+  boardAutopilotOf,
+  boardReviewPrompt,
+  boardReviewTitle,
   withBoardField,
   type BoardPriority,
   type EnvironmentId,
@@ -99,8 +103,6 @@ import {
   boardHandOffModelSelection,
   boardHandOffPrompt,
   boardHandOffTitle,
-  boardReviewPrompt,
-  boardReviewTitle,
 } from "./boardHandOff.logic";
 import { BoardReviewDialog } from "./BoardReviewDialog";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -137,6 +139,7 @@ const OPEN_LIMIT = 200;
 /** Finished work piles up for ever; the board keeps the most recently closed. */
 const CLOSED_LIMIT = 50;
 const ALL_PROJECTS = "";
+const AUTOPILOT_OFF = "off";
 const ALL_CYCLES = "";
 
 /** The open columns each get a mark of their own; closed ones keep the issue pages' marks. */
@@ -336,7 +339,7 @@ export function BoardPage() {
 
   const setField = async (
     entry: EnvironmentIssueEntry,
-    field: "priority" | "cycle",
+    field: "priority" | "cycle" | "autopilot",
     value: string | null,
   ) => {
     const result = await update({
@@ -445,6 +448,7 @@ export function BoardPage() {
     const cardId = boardCardId(picked);
     const release = hold(cardId);
     if (release === null) return;
+    const autopilot = handOff.autopilot ?? null;
     // Only a board issue has the columns an agent's work moves a card through, so another
     // tracker's issue is copied to the board first and the copy is what gets handed over.
     const boardScope = isBoardEntry(picked)
@@ -460,12 +464,17 @@ export function BoardPage() {
         input: reference(picked),
       });
       const { environmentId: _environmentId, projectTitle: _projectTitle, ...board } = boardScope;
+      const copy = boardCopyFields(picked, detail._tag === "Failure" ? "" : detail.value.body);
       const created =
         detail._tag === "Failure"
           ? detail
           : await createIssue({
               environmentId: picked.environmentId,
-              input: { ...board, ...boardCopyFields(picked, detail.value.body) },
+              input: {
+                ...board,
+                ...copy,
+                labels: withBoardField(copy.labels, "autopilot", autopilot),
+              },
             });
       if (created._tag === "Failure") {
         release();
@@ -479,6 +488,10 @@ export function BoardPage() {
       refreshIssueLists(picked.environmentId);
       // The panel follows the issue to its copy, unless starting was what closed it.
       if (!closesPanel && opened !== null && boardCardId(opened) === cardId) setOpened(entry);
+    }
+    // How far the board carries it afterwards rides on the issue, where the server reads it.
+    if (entry === picked && isBoardEntry(picked) && boardAutopilotOf(picked.labels) !== autopilot) {
+      await setField(picked, "autopilot", autopilot);
     }
     const copiedFrom = entry === picked ? undefined : picked.url;
     const result = await launch(entry, plan, {
@@ -537,7 +550,7 @@ export function BoardPage() {
     toastManager.add({
       type: "success",
       title: gt("Reviewing {key}", { key: entry.displayKey }),
-      description: gt("It comments on the issue, and moves it back to Todo if changes are needed."),
+      description: gt("It comments on the issue, which goes back to Todo if changes are needed."),
     });
   };
 
@@ -752,6 +765,31 @@ export function BoardPage() {
                 >
                   <T>Close the open issue after starting an agent or a review</T>
                 </MenuCheckboxItem>
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>When the agent finishes</T>
+                </MenuGroupLabel>
+                <MenuRadioGroup
+                  value={handOff.autopilot ?? AUTOPILOT_OFF}
+                  onValueChange={(next) =>
+                    setHandOff({
+                      ...handOff,
+                      autopilot: BOARD_AUTOPILOT_MODES.find((mode) => mode === next),
+                    })
+                  }
+                >
+                  <MenuRadioItem value={AUTOPILOT_OFF}>
+                    <T>Wait for me in review</T>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="review">
+                    <T>Review and fix until it passes, then wait for me</T>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="done">
+                    <T>Review and fix until it passes, then mark it done</T>
+                  </MenuRadioItem>
+                </MenuRadioGroup>
               </MenuGroup>
               <MenuSeparator />
               <MenuGroup>

@@ -16,10 +16,13 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as BoardFlowReactor from "./BoardFlowReactor.ts";
 import * as IssueService from "./IssueService.ts";
 
 const THREAD_ID = ThreadId.make("thread-1");
+const WORKER_ID = ThreadId.make("worker-1");
 const PROJECT_ID = ProjectId.make("project-1");
 const MESSAGE_ID = MessageId.make("message-1");
 const SCOPE = { projectId: PROJECT_ID, tracker: BOARD_TRACKER_KIND, host: "board", scope: "WEB" };
@@ -33,6 +36,13 @@ interface World {
   links: ReadonlyArray<ThreadIssueLink>;
   message: string;
   pendingRequest: boolean;
+  /** Labels and comments of every issue alike, oldest comment first. */
+  labels: ReadonlyArray<string>;
+  comments: Array<string>;
+  /** The thread a completed run belongs to is this one's title. */
+  title: string;
+  launched: Array<{ title: string; text: string }>;
+  sent: Array<{ threadId: string; text: string }>;
 }
 
 const makeWorld = (states: Record<string, string>, linked: ReadonlyArray<string> = []): World => ({
@@ -40,10 +50,21 @@ const makeWorld = (states: Record<string, string>, linked: ReadonlyArray<string>
   links: linked.map((key) => linkTo(key)),
   message: "",
   pendingRequest: false,
+  labels: [],
+  comments: [],
+  title: "WEB-1: the header",
+  launched: [],
+  sent: [],
 });
 
 const threadOf = (world: World): OrchestrationV2AppThread =>
-  ({ id: THREAD_ID, projectId: PROJECT_ID, issues: world.links }) as never;
+  ({
+    id: THREAD_ID,
+    projectId: PROJECT_ID,
+    title: world.title,
+    worktreePath: null,
+    issues: world.links,
+  }) as never;
 
 const layerFor = (world: World) =>
   BoardFlowReactor.layer.pipe(
@@ -63,7 +84,17 @@ const layerFor = (world: World) =>
     Layer.provide(
       Layer.mock(IssueService.IssueService)({
         detail: (input) =>
-          Effect.succeed({ state: { name: world.states.get(input.key) } } as IssueDetail),
+          Effect.succeed({
+            title: "the header",
+            displayKey: input.key,
+            state: { name: world.states.get(input.key) },
+            labels: world.labels.map((name) => ({ name })),
+            comments: world.comments.map((body, index) => ({
+              body,
+              createdAt: `2026-11-28T10:00:0${index}.000Z`,
+            })),
+          } as never as IssueDetail),
+        comment: (input) => Effect.sync(() => void world.comments.push(input.body)),
         setState: (input) => Effect.sync(() => void world.states.set(input.key, input.state)),
         projectScope: () => Effect.succeed(SCOPE),
         linkMetadata: (input) =>
@@ -78,6 +109,25 @@ const layerFor = (world: World) =>
           Effect.sync(() => {
             world.links = [...world.links, linkTo(input.ref.key)];
             return { alreadyLinked: false };
+          }),
+        linkedThreads: () => Effect.succeed({ threads: [{ id: WORKER_ID }] } as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        launch: (input) =>
+          Effect.sync(() => {
+            world.launched.push({ title: input.title, text: input.initialMessage?.text ?? "" });
+            return {} as never;
+          }),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        sendToThread: (input) =>
+          Effect.sync(() => {
+            world.sent.push({ threadId: input.threadId, text: input.text });
+            return {} as never;
           }),
       }),
     ),
@@ -236,6 +286,92 @@ describe("BoardFlowReactor", () => {
     return Effect.gen(function* () {
       yield* play(world, [run("run.updated", "running")]);
       assert.strictEqual(world.states.get("WEB-1"), "Todo");
+    });
+  });
+
+  const reviewOf = (world: World) => {
+    world.title = "Review WEB-1: the header";
+    world.message = "Independent review of WEB-1: the header\n\nYou are reviewing...";
+    return [run("run.updated", "running"), run("run.updated", "completed")];
+  };
+
+  it.effect("starts a reviewer when autopilot work reaches review, and only then", () => {
+    const auto = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);
+    auto.labels = ["autopilot:review"];
+    const manual = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);
+    return Effect.gen(function* () {
+      yield* play(auto, [run("run.updated", "running"), run("run.updated", "completed")]);
+      assert.strictEqual(auto.states.get("WEB-1"), "In Review");
+      assert.deepStrictEqual(
+        auto.launched.map((launch) => launch.title),
+        ["Review WEB-1: the header"],
+      );
+      assert.isTrue(auto.launched[0]?.text.startsWith("Independent review of WEB-1"));
+      yield* play(manual, [run("run.updated", "running"), run("run.updated", "completed")]);
+      assert.deepStrictEqual(manual.launched, []);
+    });
+  });
+
+  it.effect("sends reviewed work back to Todo, and on autopilot back to its agent", () => {
+    const auto = makeWorld({ "WEB-1": "In Review" });
+    auto.labels = ["autopilot:done"];
+    auto.comments = ["Verdict: changes needed\n- blocker: a.ts:1"];
+    const manual = makeWorld({ "WEB-1": "In Review" });
+    manual.comments = ["Verdict: changes needed"];
+    return Effect.gen(function* () {
+      yield* play(auto, reviewOf(auto));
+      assert.strictEqual(auto.states.get("WEB-1"), "Todo");
+      assert.deepStrictEqual(
+        auto.sent.map((sent) => sent.threadId),
+        [WORKER_ID],
+      );
+      assert.include(auto.sent[0]?.text, "WEB-1");
+      yield* play(manual, reviewOf(manual));
+      assert.strictEqual(manual.states.get("WEB-1"), "Todo");
+      assert.deepStrictEqual(manual.sent, []);
+    });
+  });
+
+  it.effect("closes passed work only when autopilot may", () => {
+    const trusted = makeWorld({ "WEB-1": "In Review" });
+    trusted.labels = ["autopilot:done"];
+    trusted.comments = ["Verdict: changes needed", "Verdict: approve"];
+    const gated = makeWorld({ "WEB-1": "In Review" });
+    gated.labels = ["autopilot:review"];
+    gated.comments = ["Verdict: approve"];
+    return Effect.gen(function* () {
+      yield* play(trusted, reviewOf(trusted));
+      assert.strictEqual(trusted.states.get("WEB-1"), "Done");
+      yield* play(gated, reviewOf(gated));
+      assert.strictEqual(gated.states.get("WEB-1"), "In Review");
+      assert.deepStrictEqual(gated.sent, []);
+    });
+  });
+
+  it.effect("stops after the last allowed round and says so on the issue", () => {
+    const world = makeWorld({ "WEB-1": "In Review" });
+    world.labels = ["autopilot:done"];
+    world.comments = [
+      "Verdict: changes needed",
+      "Verdict: changes needed",
+      "Verdict: changes needed",
+    ];
+    return Effect.gen(function* () {
+      yield* play(world, reviewOf(world));
+      assert.strictEqual(world.states.get("WEB-1"), "Todo");
+      assert.deepStrictEqual(world.sent, []);
+      assert.include(world.comments.at(-1), "Autopilot stopped");
+    });
+  });
+
+  it.effect("leaves a card somebody moved during the review where it is", () => {
+    const world = makeWorld({ "WEB-1": "Done" });
+    world.labels = ["autopilot:review"];
+    world.comments = ["Verdict: changes needed"];
+    return Effect.gen(function* () {
+      yield* play(world, reviewOf(world));
+      assert.strictEqual(world.states.get("WEB-1"), "Done");
+      assert.deepStrictEqual(world.sent, []);
     });
   });
 });

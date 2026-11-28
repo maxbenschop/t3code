@@ -41,6 +41,18 @@ const PRIORITY_LABEL_PREFIX = "priority:";
 const CYCLE_LABEL_PREFIX = "cycle:";
 /** Marks a board issue copied from another tracker, naming the original (`imported:acme/web#12`). */
 const IMPORT_LABEL_PREFIX = "imported:";
+/** How far the board carries an issue by itself once an agent has it (`autopilot:review`). */
+const AUTOPILOT_LABEL_PREFIX = "autopilot:";
+
+/**
+ * `review`: every finished round of work is reviewed by an independent agent and sent back
+ * until it passes, then waits in review for a person. `done`: a passing review also closes it.
+ */
+export const BOARD_AUTOPILOT_MODES = ["review", "done"] as const;
+export type BoardAutopilotMode = (typeof BOARD_AUTOPILOT_MODES)[number];
+
+/** Reviews that may ask for changes before the board stops and waits for a person. */
+export const BOARD_AUTOPILOT_MAX_ROUNDS = 3;
 
 export const BOARD_PRIORITY_COLORS: Record<BoardPriority, string> = {
   urgent: "e5484d",
@@ -80,6 +92,17 @@ export function boardCycleOf(labels: ReadonlyArray<Pick<IssueLabel, "name">>) {
   return null;
 }
 
+export function boardAutopilotOf(
+  labels: ReadonlyArray<Pick<IssueLabel, "name">>,
+): BoardAutopilotMode | null {
+  for (const label of labels) {
+    const value = labelValue(label.name, AUTOPILOT_LABEL_PREFIX)?.toLowerCase();
+    const mode = BOARD_AUTOPILOT_MODES.find((candidate) => candidate === value);
+    if (mode !== undefined) return mode;
+  }
+  return null;
+}
+
 /** Names an issue of another tracker on the board issue copied from it. */
 export function boardImportLabel(source: { readonly scope: string; readonly key: string }): string {
   return `${IMPORT_LABEL_PREFIX}${source.scope.toLowerCase()}#${source.key}`;
@@ -87,18 +110,89 @@ export function boardImportLabel(source: { readonly scope: string; readonly key:
 
 /** Whether a label carries a board field rather than being a tag somebody chose. */
 export function isBoardFieldLabel(name: string): boolean {
-  return [PRIORITY_LABEL_PREFIX, CYCLE_LABEL_PREFIX, IMPORT_LABEL_PREFIX].some(
-    (prefix) => labelValue(name, prefix) !== null,
-  );
+  return [
+    PRIORITY_LABEL_PREFIX,
+    CYCLE_LABEL_PREFIX,
+    IMPORT_LABEL_PREFIX,
+    AUTOPILOT_LABEL_PREFIX,
+  ].some((prefix) => labelValue(name, prefix) !== null);
 }
 
 /** The labels with one board field replaced: a priority or cycle is one value, not a set. */
 export function withBoardField(
   labels: ReadonlyArray<string>,
-  field: "priority" | "cycle",
+  field: "priority" | "cycle" | "autopilot",
   value: string | null,
 ): ReadonlyArray<string> {
-  const prefix = field === "priority" ? PRIORITY_LABEL_PREFIX : CYCLE_LABEL_PREFIX;
+  const prefix = {
+    priority: PRIORITY_LABEL_PREFIX,
+    cycle: CYCLE_LABEL_PREFIX,
+    autopilot: AUTOPILOT_LABEL_PREFIX,
+  }[field];
   const kept = labels.filter((label) => labelValue(label, prefix) === null);
   return value === null || value.trim() === "" ? kept : [...kept, `${prefix}${value.trim()}`];
+}
+
+const REVIEW_TITLE_PREFIX = "Review ";
+const THREAD_TITLE_LIMIT = 120;
+
+/**
+ * What an independent reviewer is told. `{key}` stands for the issue's key. It asks for proof
+ * over opinion, since a reviewer told to review pads its findings unless nothing is an answer.
+ */
+export const DEFAULT_BOARD_REVIEW_INSTRUCTIONS = `You are reviewing work somebody else did. You did not write it, you have no stake in it, and you have not seen the conversation that produced it. Judge only what is in the repository. Do not change any code, and do not link this thread to the issue.
+
+1. Read the issue with read_issue (key {key}). What it asks for is the standard the work is judged by.
+2. Find the change: a pull request linked to the issue if there is one, otherwise this repository's uncommitted and unpushed work (git status, git diff, and git log against the default branch).
+3. Review it, most important first:
+   - Correctness: bugs, wrong logic, broken behaviour that worked before.
+   - The issue: does it do everything asked, and nothing unrelated?
+   - Security: untrusted input, secrets, permissions, injection.
+   - Failure and edge cases: empty, missing, huge, concurrent, repeated.
+   - Tests: would they fail if this change were reverted or subtly broken?
+   - Fit: does it follow the code around it and the project's own instructions?
+4. Before believing a problem, read the code around the change: the callers, the configuration, and anything that already handles the case. Argue the author's side first. Run the tests or the code when that settles the question.
+5. Report a problem only when you can give the file and line, the concrete input or state that triggers it, and what goes wrong. Leave out style preferences, anything a linter or type checker reports, and problems that were there before this change. Finding nothing is a valid result: do not pad the review.
+6. Post the review on the issue with comment_on_issue, in this shape:
+   - First line, exactly: "Verdict: approve" or "Verdict: changes needed". It is changes needed when there is at least one blocker or should-fix finding.
+   - Findings, most severe first, each marked blocker, should fix or minor, with file:line, what triggers it, and a suggested fix.
+   - What you checked, and what you could not check.
+   If the change is a pull request, post the same review there as a comment too (gh pr comment).
+Do not change the issue's state: the board places it from your verdict.`;
+
+export function boardReviewPrompt(
+  issue: { readonly displayKey: string; readonly title: string },
+  instructions?: string | undefined,
+): string {
+  const body = (instructions?.trim() || DEFAULT_BOARD_REVIEW_INSTRUCTIONS).replaceAll(
+    "{key}",
+    issue.displayKey,
+  );
+  return `${BOARD_REVIEW_MESSAGE_PREFIX}${issue.displayKey}: ${issue.title}\n\n${body}`;
+}
+
+export function boardReviewTitle(issue: {
+  readonly displayKey: string;
+  readonly title: string;
+}): string {
+  return `${REVIEW_TITLE_PREFIX}${issue.displayKey}: ${issue.title}`
+    .slice(0, THREAD_TITLE_LIMIT)
+    .trim();
+}
+
+/** Whether a thread of this title may be a reviewer's; its first message settles it. */
+export function isBoardReviewTitle(title: string): boolean {
+  return title.startsWith(REVIEW_TITLE_PREFIX);
+}
+
+/** What a review comment decided, read from its first line; null for any other comment. */
+export function boardReviewVerdict(body: string): "approve" | "changes" | null {
+  const match = /^[\s*_#>-]*verdict\s*:\s*[*_]*\s*(approve|changes needed)/i.exec(body);
+  if (match === null) return null;
+  return match[1]?.toLowerCase() === "approve" ? "approve" : "changes";
+}
+
+/** What the agent that did the work is told when a review sends it back. */
+export function boardFixPrompt(key: string): string {
+  return `An independent review of ${key} asked for changes. Read the issue again with read_issue (key ${key}): the latest comment that starts with "Verdict: changes needed" lists what to fix. Fix every blocker and should-fix finding, and say which minor ones you left and why. If you disagree with a finding, explain why in a comment on the issue instead of ignoring it.`;
 }

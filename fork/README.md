@@ -15,6 +15,11 @@ ours to distribute (see [TRADEMARK.md](../TRADEMARK.md)).
   A thread whose message names a board issue is linked to it. The issue moves to In Progress
   when that thread starts work, to In Review when the agent finishes its turn, and to Done when
   the thread is settled or its pull request merges.
+- **Review, and an optional loop.** "Review with AI" starts an independent reviewer that posts a
+  verdict as a comment; the reactor places the issue from that verdict (changes send it back to
+  Todo). An `autopilot:review` or `autopilot:done` label, set at hand-off from the board's
+  settings, makes the reactor start the reviewer itself and send findings back to the working
+  thread, for at most three rounds; `done` also closes an issue that passes.
 - **A Board page** in the web app ([components/board](../apps/web/src/components/board)), reached
   from the sidebar footer.
 - **Shared constants** in [contracts/board.ts](../packages/contracts/src/board.ts). Priority and

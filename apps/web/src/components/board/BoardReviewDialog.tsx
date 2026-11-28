@@ -1,3 +1,4 @@
+import { DEFAULT_BOARD_REVIEW_INSTRUCTIONS } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useId, useState } from "react";
 
@@ -13,7 +14,6 @@ import {
 } from "../ui/dialog";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
-import { DEFAULT_BOARD_REVIEW_INSTRUCTIONS } from "./boardHandOff.logic";
 
 /** Edits what "Review with AI" tells the reviewer. Saving the default again stores nothing. */
 export function BoardReviewDialog({

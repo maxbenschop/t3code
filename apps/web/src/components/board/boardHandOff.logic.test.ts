@@ -1,4 +1,9 @@
-import type { ModelSelection, ServerProvider } from "@t3tools/contracts";
+import {
+  boardReviewPrompt,
+  boardReviewVerdict,
+  type ModelSelection,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,7 +11,6 @@ import {
   boardHandOffModelSelection,
   boardHandOffPrompt,
   boardHandOffTitle,
-  boardReviewPrompt,
 } from "./boardHandOff.logic";
 
 const provider = (instanceId: string, driver: string, usable = true) =>
@@ -89,7 +93,7 @@ describe("the review message", () => {
     expect(prompt.startsWith("Independent review of WEB-12: Fix the header")).toBe(true);
     expect(prompt).toContain("read_issue (key WEB-12)");
     expect(prompt).not.toContain("{key}");
-    expect(prompt).toContain('move it to "Todo"');
+    expect(prompt).toContain('"Verdict: changes needed"');
   });
 
   it("uses rewritten instructions, and the default again once they are blank", () => {
@@ -97,5 +101,18 @@ describe("the review message", () => {
       "Only check WEB-12 for typos.",
     );
     expect(boardReviewPrompt(issue, "   ")).toBe(boardReviewPrompt(issue, undefined));
+  });
+});
+
+describe("boardReviewVerdict", () => {
+  it("reads the first line of a review, however it is dressed", () => {
+    expect(boardReviewVerdict("Verdict: approve\n\nNothing found.")).toBe("approve");
+    expect(boardReviewVerdict("**Verdict: changes needed**\n- blocker ...")).toBe("changes");
+    expect(boardReviewVerdict("## Verdict: Approve")).toBe("approve");
+  });
+
+  it("takes no other comment for a review", () => {
+    expect(boardReviewVerdict("I think the verdict: approve is wrong")).toBeNull();
+    expect(boardReviewVerdict("Looks good to me")).toBeNull();
   });
 });
