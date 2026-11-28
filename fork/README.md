@@ -11,6 +11,10 @@ ours to distribute (see [TRADEMARK.md](../TRADEMARK.md)).
   tracker port as GitHub and Linear, so the Issues page, thread links and the agent issue tools
   work on it unchanged. Its data lives in `board.sqlite` beside the server database, never in
   it: upstream owns the numbered migrations, and a table added there would collide with theirs.
+- **Cards that follow the agent** ([BoardFlowReactor.ts](../apps/server/src/issue/BoardFlowReactor.ts)).
+  A thread whose message names a board issue is linked to it. The issue moves to In Progress
+  when that thread starts work, to In Review when the agent finishes its turn, and to Done when
+  the thread is settled or its pull request merges.
 - **A Board page** in the web app ([components/board](../apps/web/src/components/board)), reached
   from the sidebar footer.
 - **Shared constants** in [contracts/board.ts](../packages/contracts/src/board.ts). Priority and
@@ -26,6 +30,7 @@ New code goes in new files. The edits to upstream files are a handful of inserte
 | ----------------------------------------------------- | -------------------------------- |
 | `apps/server/src/issue/IssueTrackerRegistry.ts`       | registers the board tracker      |
 | `apps/server/src/issue/IssueService.ts`               | binds every project to its board |
+| `apps/server/src/server.ts`                           | starts the board flow reactor    |
 | `apps/web/src/components/sidebar/SidebarChrome.tsx`   | one `<BoardSidebarItem />`       |
 | `apps/web/src/components/sidebar/mainAppLocation.ts`  | `/board` is a utility page       |
 | `apps/web/src/components/issue/issuePresentation.tsx` | the board's name and icon        |
