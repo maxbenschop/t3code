@@ -15,6 +15,8 @@ export const BoardHandOffSettings = Schema.Struct({
   /** Start the agent at once and stay on the board, rather than open a draft to send by hand. */
   autoSend: Schema.Boolean,
   model: Schema.Literals(["opus", "project"]),
+  /** Close the open issue once an agent or a reviewer was started from it. Absent means yes. */
+  closePanel: Schema.optional(Schema.Boolean),
   /** What a reviewer is told, when somebody rewrote it; absent for the default. */
   reviewInstructions: Schema.optional(Schema.String),
 });

@@ -233,6 +233,7 @@ export function BoardPage() {
     DEFAULT_BOARD_HAND_OFF_SETTINGS,
     BoardHandOffSettings,
   );
+  const closesPanel = handOff.closePanel ?? true;
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const createIssue = useAtomCommand(issueEnvironment.create, { reportFailure: false });
@@ -476,7 +477,8 @@ export function BoardPage() {
       }
       entry = { ...picked, ...board, host: board.host ?? BOARD_TRACKER_HOST, ...created.value };
       refreshIssueLists(picked.environmentId);
-      if (opened !== null && boardCardId(opened) === cardId) setOpened(entry);
+      // The panel follows the issue to its copy, unless starting was what closed it.
+      if (!closesPanel && opened !== null && boardCardId(opened) === cardId) setOpened(entry);
     }
     const copiedFrom = entry === picked ? undefined : picked.url;
     const result = await launch(entry, plan, {
@@ -744,6 +746,12 @@ export function BoardPage() {
                 >
                   <T>Start right away and stay on the board</T>
                 </MenuCheckboxItem>
+                <MenuCheckboxItem
+                  checked={closesPanel}
+                  onCheckedChange={(closePanel) => setHandOff({ ...handOff, closePanel })}
+                >
+                  <T>Close the open issue after starting an agent or a review</T>
+                </MenuCheckboxItem>
               </MenuGroup>
               <MenuSeparator />
               <MenuGroup>
@@ -826,7 +834,10 @@ export function BoardPage() {
                 size="xs"
                 variant="outline"
                 disabled={handingOff.has(boardCardId(opened))}
-                onClick={() => void startReview(opened)}
+                onClick={() => {
+                  if (closesPanel) setOpened(null);
+                  void startReview(opened);
+                }}
               >
                 <ScanSearchIcon aria-hidden />
                 <T>Review with AI</T>
@@ -836,7 +847,11 @@ export function BoardPage() {
               size="xs"
               variant="outline"
               disabled={handingOff.has(boardCardId(opened))}
-              onClick={() => void startThread(opened)}
+              onClick={() => {
+                // A draft opens the thread instead, which leaves the board anyway.
+                if (closesPanel && handOff.autoSend) setOpened(null);
+                void startThread(opened);
+              }}
             >
               <BotIcon aria-hidden />
               <T>Hand to agent</T>
