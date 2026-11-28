@@ -31,7 +31,6 @@ import {
   CircleDotDashedIcon,
   CircleIcon,
   DownloadIcon,
-  FolderIcon,
   LayersIcon,
   LoaderCircleIcon,
   PlusIcon,
@@ -41,7 +40,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import {
@@ -71,7 +70,6 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "~/components/ui/sheet";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
@@ -89,6 +87,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { BoardCard, BoardCardPreview } from "./BoardCard";
 import { boardViewToRemember, rememberBoardView } from "./boardMemory";
+import { BoardProjectPicker } from "./BoardProjectPicker";
 import { BoardImportDialog } from "./BoardImportDialog";
 import { BoardIssueDialog, type BoardIssueScope } from "./BoardIssueDialog";
 import {
@@ -199,6 +198,17 @@ export function BoardPage() {
   const [composing, setComposing] = useState<string | null>(null);
   const [opened, setOpened] = useState<EnvironmentIssueEntry | null>(null);
   const [importing, setImporting] = useState(false);
+  const isOpened = opened !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener held while the issue panel is open, which takes no focus of its own
+  useEffect(() => {
+    if (!isOpened) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A menu or dialog above the panel takes the key first and marks it handled.
+      if (event.key === "Escape" && !event.defaultPrevented) setOpened(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpened]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const entryById = new Map(entries.map((entry) => [boardCardId(entry), entry]));
@@ -332,7 +342,6 @@ export function BoardPage() {
     chosenProject === null
       ? ALL_PROJECTS
       : projectKey(chosenProject.environmentId, chosenProject.projectId);
-  const chosenTitle = projectTitles.get(chosenKey);
 
   const body = !issuesSupported ? (
     <PullRequestsUnavailableState
@@ -364,7 +373,13 @@ export function BoardPage() {
       onDragCancel={() => setDragging(null)}
       onDragEnd={onDragEnd}
     >
-      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-5 pb-5 [scrollbar-width:none] sm:px-6">
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 gap-3 overflow-x-auto px-5 pb-5 [scrollbar-width:none] sm:px-6",
+          // Room to scroll the last columns out from under the open issue.
+          opened !== null && "pe-164 sm:pe-164",
+        )}
+      >
         {columns.map((column) => (
           <BoardColumnView
             key={column.state.name}
@@ -397,7 +412,7 @@ export function BoardPage() {
   );
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset className="relative h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
           <WorkspaceBreadcrumb ariaLabel={gt("Board breadcrumb")}>
@@ -410,41 +425,22 @@ export function BoardPage() {
         </WorkspacePageHeader>
         <div className="flex flex-wrap items-center gap-2 px-5 pt-2 pb-4 sm:px-6">
           {boardProjects.length > 1 ? (
-            <Menu>
-              <MenuTrigger
-                aria-label={gt("Filter by project")}
-                render={<Button variant="outline" />}
-              >
-                {chosenProject === null ? <LayersIcon aria-hidden /> : <FolderIcon aria-hidden />}
-                <span className="truncate">{chosenTitle ?? gt("All projects")}</span>
-              </MenuTrigger>
-              <MenuPopup align="start">
-                <MenuRadioGroup
-                  value={chosenKey}
-                  onValueChange={(next) => {
-                    const project = boardProjects.find(
-                      (candidate) => projectKey(candidate.environmentId, candidate.id) === next,
-                    );
-                    updateSearch({
-                      boardEnvironmentId: project?.environmentId,
-                      boardProjectId: project?.id,
-                    });
-                  }}
-                >
-                  <MenuRadioItem value={ALL_PROJECTS}>
-                    <T>All projects</T>
-                  </MenuRadioItem>
-                  {boardProjects.map((project) => (
-                    <MenuRadioItem
-                      key={projectKey(project.environmentId, project.id)}
-                      value={projectKey(project.environmentId, project.id)}
-                    >
-                      <span className="truncate">{project.title}</span>
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-              </MenuPopup>
-            </Menu>
+            <BoardProjectPicker
+              projects={boardProjects.map((project) => ({
+                key: projectKey(project.environmentId, project.id),
+                title: project.title,
+              }))}
+              value={chosenKey}
+              onChange={(next) => {
+                const project = boardProjects.find(
+                  (candidate) => projectKey(candidate.environmentId, candidate.id) === next,
+                );
+                updateSearch({
+                  boardEnvironmentId: project?.environmentId,
+                  boardProjectId: project?.id,
+                });
+              }}
+            />
           ) : null}
           <div className="min-w-48 flex-1 sm:max-w-sm">
             <PullRequestSearchInput
@@ -468,12 +464,12 @@ export function BoardPage() {
                     updateSearch({ cycle: next === ALL_CYCLES ? undefined : String(next) })
                   }
                 >
-                  <MenuRadioItem value={ALL_CYCLES}>
+                  <MenuRadioItem value={ALL_CYCLES} closeOnClick>
                     <T>All cycles</T>
                   </MenuRadioItem>
                   {[...new Set([...cycles, ...(search.cycle ? [search.cycle] : [])])].map(
                     (cycle) => (
-                      <MenuRadioItem key={cycle} value={cycle}>
+                      <MenuRadioItem key={cycle} value={cycle} closeOnClick>
                         {cycle}
                       </MenuRadioItem>
                     ),
@@ -544,54 +540,43 @@ export function BoardPage() {
         />
       ) : null}
 
-      <Sheet
-        open={opened !== null}
-        onOpenChange={(next) => {
-          if (!next) setOpened(null);
-        }}
-      >
-        <SheetPopup side="right" showCloseButton={false} className="w-[min(92vw,44rem)] max-w-none">
-          <SheetHeader className="sr-only">
-            <SheetTitle>{opened?.displayKey ?? gt("Issue")}</SheetTitle>
-          </SheetHeader>
-          {opened === null ? null : (
-            // The panel is built for the page background and for a tab bar above it, so the
-            // sheet supplies both: its sticky section headers would otherwise show as bands.
-            <div className="flex min-h-0 flex-1 flex-col bg-background [&_*]:[scrollbar-width:none]">
-              <div className="flex h-10 shrink-0 items-center justify-end gap-1 px-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    const entry = opened;
-                    setOpened(null);
-                    startThread(entry);
-                  }}
-                >
-                  <BotIcon aria-hidden />
-                  <T>Hand to agent</T>
-                </Button>
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={gt("Close", { $context: "button, closes the panel" })}
-                  onClick={() => setOpened(null)}
-                >
-                  <XIcon />
-                </Button>
-              </div>
-              <div className="min-h-0 flex-1">
-                <IssueDetailPanel
-                  key={boardCardId(opened)}
-                  environmentId={opened.environmentId}
-                  listEntry={opened}
-                  reference={reference(opened)}
-                />
-              </div>
-            </div>
-          )}
-        </SheetPopup>
-      </Sheet>
+      {opened === null ? null : (
+        // Beside the board, not over it: the cards stay in reach, and another one swaps in.
+        <aside
+          aria-label={opened.displayKey}
+          className="absolute inset-y-0 end-0 z-20 flex w-[min(92vw,40rem)] flex-col border-s bg-background shadow-xl [-webkit-app-region:no-drag] [&_*]:[scrollbar-width:none]"
+        >
+          <div className="flex h-10 shrink-0 items-center justify-end gap-1 px-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setOpened(null);
+                startThread(opened);
+              }}
+            >
+              <BotIcon aria-hidden />
+              <T>Hand to agent</T>
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt("Close", { $context: "button, closes the panel" })}
+              onClick={() => setOpened(null)}
+            >
+              <XIcon />
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1">
+            <IssueDetailPanel
+              key={boardCardId(opened)}
+              environmentId={opened.environmentId}
+              listEntry={opened}
+              reference={reference(opened)}
+            />
+          </div>
+        </aside>
+      )}
     </SidebarInset>
   );
 }
