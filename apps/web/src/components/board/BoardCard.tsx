@@ -15,6 +15,7 @@ import {
   MessagesSquareIcon,
   MinusIcon,
   RefreshCwIcon,
+  ScanSearchIcon,
   SignalHighIcon,
   SignalLowIcon,
   SignalMediumIcon,
@@ -47,7 +48,7 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { issueTrackerPresentation } from "../issue/issuePresentation";
-import { boardCardId, isBoardEntry, type BoardLinkedThreads } from "./board.logic";
+import { boardCardId, canBoardReview, isBoardEntry, type BoardLinkedThreads } from "./board.logic";
 
 export const BOARD_PRIORITY_PRESENTATION = {
   urgent: { label: msg("Urgent", { $context: "issue priority" }), Icon: CircleAlertIcon },
@@ -173,6 +174,7 @@ function BoardCardImpl({
   onPriority,
   onCycle,
   onStartThread,
+  onReview,
 }: {
   entry: EnvironmentIssueEntry;
   /** Only when the board spans more than one project, where the key alone may not place it. */
@@ -184,6 +186,7 @@ function BoardCardImpl({
   onPriority: (entry: EnvironmentIssueEntry, priority: BoardPriority | null) => void;
   onCycle: (entry: EnvironmentIssueEntry, cycle: string | null) => void;
   onStartThread: (entry: EnvironmentIssueEntry) => void;
+  onReview: (entry: EnvironmentIssueEntry) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -212,6 +215,21 @@ function BoardCardImpl({
         <BoardCardBody entry={entry} showProject={showProject} linkedThreads={linkedThreads} />
       </button>
       <div className="absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-card opacity-0 group-focus-within/board-card:opacity-100 group-hover/board-card:opacity-100 has-[[data-popup-open]]:opacity-100">
+        {canBoardReview(entry) ? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Review {key} with AI", { key: entry.displayKey })}
+                onClick={() => onReview(entry)}
+              >
+                <ScanSearchIcon />
+              </Button>
+            }
+            label={gt("Review with AI")}
+          />
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button
@@ -237,6 +255,12 @@ function BoardCardImpl({
               <BotIcon />
               <T>Hand to agent</T>
             </MenuItem>
+            {canBoardReview(entry) ? (
+              <MenuItem onClick={() => onReview(entry)}>
+                <ScanSearchIcon />
+                <T>Review with AI</T>
+              </MenuItem>
+            ) : null}
             {canWrite && isBoardEntry(entry) ? (
               <>
                 <MenuSeparator />

@@ -6,6 +6,7 @@ import {
   boardHandOffModelSelection,
   boardHandOffPrompt,
   boardHandOffTitle,
+  boardReviewPrompt,
 } from "./boardHandOff.logic";
 
 const provider = (instanceId: string, driver: string, usable = true) =>
@@ -77,5 +78,23 @@ describe("the hand-off message", () => {
         tracker: "github",
       }),
     ).toContain("read_issue (url https://github.com/o/r/issues/4)");
+  });
+});
+
+describe("the review message", () => {
+  const issue = { displayKey: "WEB-12", title: "Fix the header" };
+
+  it("opens the way the server knows a reviewer by, and names the issue to read", () => {
+    const prompt = boardReviewPrompt(issue, undefined);
+    expect(prompt.startsWith("Independent review of WEB-12: Fix the header")).toBe(true);
+    expect(prompt).toContain("read_issue (key WEB-12)");
+    expect(prompt).not.toContain("{key}");
+  });
+
+  it("uses rewritten instructions, and the default again once they are blank", () => {
+    expect(boardReviewPrompt(issue, "Only check {key} for typos.")).toContain(
+      "Only check WEB-12 for typos.",
+    );
+    expect(boardReviewPrompt(issue, "   ")).toBe(boardReviewPrompt(issue, undefined));
   });
 });

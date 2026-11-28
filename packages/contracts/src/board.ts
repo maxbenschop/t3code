@@ -20,6 +20,12 @@ export const BOARD_WORKFLOW = [
 
 export type BoardStateName = (typeof BOARD_WORKFLOW)[number]["name"];
 
+/**
+ * How the message that asks for an independent review of an issue begins. A reviewer is not
+ * the one doing the work, so its thread neither links to the issue nor moves its card.
+ */
+export const BOARD_REVIEW_MESSAGE_PREFIX = "Independent review of ";
+
 /** Where a new issue starts. */
 export const BOARD_DEFAULT_STATE: BoardStateName = "Todo";
 

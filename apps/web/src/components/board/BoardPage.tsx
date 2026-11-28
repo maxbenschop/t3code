@@ -35,6 +35,7 @@ import {
   LoaderCircleIcon,
   PlusIcon,
   RefreshCwIcon,
+  ScanSearchIcon,
   Settings2Icon,
   SquareKanbanIcon,
   XIcon,
@@ -98,7 +99,10 @@ import {
   boardHandOffModelSelection,
   boardHandOffPrompt,
   boardHandOffTitle,
+  boardReviewPrompt,
+  boardReviewTitle,
 } from "./boardHandOff.logic";
+import { BoardReviewDialog } from "./BoardReviewDialog";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
@@ -120,6 +124,7 @@ import {
   boardEntries,
   boardImportCandidates,
   boardCopyFields,
+  canBoardReview,
   boardLinkedThreads,
   boardLinkKey,
   boardMoveTarget,
@@ -221,6 +226,7 @@ export function BoardPage() {
   const [composing, setComposing] = useState<string | null>(null);
   const [opened, setOpened] = useState<EnvironmentIssueEntry | null>(null);
   const [importing, setImporting] = useState(false);
+  const [editingReview, setEditingReview] = useState(false);
   const [handingOff, setHandingOff] = useState<ReadonlySet<string>>(new Set());
   const [handOff, setHandOff] = useLocalStorage(
     BOARD_HAND_OFF_STORAGE_KEY,
@@ -355,10 +361,8 @@ export function BoardPage() {
       prompt: boardHandOffPrompt(entry),
     });
 
-  /** Starts an agent on the issue and stays on the board; the card moves as the agent works. */
-  const startThread = async (picked: EnvironmentIssueEntry) => {
-    if (!handOff.autoSend) return openDraft(picked);
-    let entry = picked;
+  /** What a background thread in the issue's project runs on, or null when nothing can run it. */
+  const launchPlan = (entry: EnvironmentIssueEntry) => {
     const project = projects.find(
       (candidate) =>
         candidate.environmentId === entry.environmentId && candidate.id === entry.projectId,
@@ -374,17 +378,72 @@ export function BoardPage() {
         projectSettings.settings.defaultModelSelection ??
         resolveProjectDefaultProviderModelSelection(providers, serverSettings, entry.projectId),
     });
-    // Nothing to run it on from here: the draft's own picker says what is missing.
-    if (project === undefined || modelSelection === null) return openDraft(entry);
-    const cardId = boardCardId(entry);
-    if (handingOff.has(cardId)) return;
+    return project === undefined || modelSelection === null
+      ? null
+      : { modelSelection, runtimeMode: projectSettings.settings.defaultRuntimeMode };
+  };
+
+  /** Starts a thread in the issue's project folder without opening it. */
+  const launch = async (
+    entry: EnvironmentIssueEntry,
+    plan: NonNullable<ReturnType<typeof launchPlan>>,
+    message: { readonly title: string; readonly text: string },
+  ) => {
+    const createdAt = new Date().toISOString();
+    const threadId = newThreadId();
+    const result = await startTurn({
+      environmentId: entry.environmentId,
+      input: {
+        threadId,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: message.text,
+          attachments: [],
+        },
+        modelSelection: plan.modelSelection,
+        runtimeMode: plan.runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        bootstrap: {
+          createThread: {
+            projectId: entry.projectId,
+            title: message.title,
+            modelSelection: plan.modelSelection,
+            runtimeMode: plan.runtimeMode,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            branch: null,
+            worktreePath: null,
+            createdAt,
+          },
+        },
+        createdAt,
+      },
+    });
+    return result._tag === "Failure" ? result : { _tag: "Success" as const, threadId };
+  };
+
+  /** Marks a card busy while a thread for it starts; false when one already is. */
+  const hold = (cardId: string) => {
+    if (handingOff.has(cardId)) return null;
     setHandingOff((current) => new Set(current).add(cardId));
-    const release = () =>
+    return () =>
       setHandingOff((current) => {
         const next = new Set(current);
         next.delete(cardId);
         return next;
       });
+  };
+
+  /** Starts an agent on the issue and stays on the board; the card moves as the agent works. */
+  const startThread = async (picked: EnvironmentIssueEntry) => {
+    if (!handOff.autoSend) return openDraft(picked);
+    let entry = picked;
+    const plan = launchPlan(picked);
+    // Nothing to run it on from here: the draft's own picker says what is missing.
+    if (plan === null) return openDraft(picked);
+    const cardId = boardCardId(picked);
+    const release = hold(cardId);
+    if (release === null) return;
     // Only a board issue has the columns an agent's work moves a card through, so another
     // tracker's issue is copied to the board first and the copy is what gets handed over.
     const boardScope = isBoardEntry(picked)
@@ -420,37 +479,9 @@ export function BoardPage() {
       if (opened !== null && boardCardId(opened) === cardId) setOpened(entry);
     }
     const copiedFrom = entry === picked ? undefined : picked.url;
-    const createdAt = new Date().toISOString();
-    const threadId = newThreadId();
-    const title = boardHandOffTitle(entry);
-    const runtimeMode = projectSettings.settings.defaultRuntimeMode;
-    const result = await startTurn({
-      environmentId: entry.environmentId,
-      input: {
-        threadId,
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text: boardHandOffPrompt({ ...entry, copiedFrom }),
-          attachments: [],
-        },
-        modelSelection,
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        bootstrap: {
-          createThread: {
-            projectId: entry.projectId,
-            title,
-            modelSelection,
-            runtimeMode,
-            interactionMode: DEFAULT_INTERACTION_MODE,
-            branch: null,
-            worktreePath: null,
-            createdAt,
-          },
-        },
-        createdAt,
-      },
+    const result = await launch(entry, plan, {
+      title: boardHandOffTitle(entry),
+      text: boardHandOffPrompt({ ...entry, copiedFrom }),
     });
     release();
     if (result._tag === "Failure") {
@@ -462,7 +493,7 @@ export function BoardPage() {
     void linkIssue({
       environmentId: entry.environmentId,
       input: {
-        threadId,
+        threadId: result.threadId,
         ...reference(entry),
         url: entry.url,
         displayKey: entry.displayKey,
@@ -475,6 +506,37 @@ export function BoardPage() {
       title: gt("Handed {key} to an agent", { key: entry.displayKey }),
     });
     refreshIssueLists(entry.environmentId);
+  };
+
+  /**
+   * Starts a reviewer on the issue: a thread of its own, which has seen none of the work's
+   * conversation and so judges only what is in the repository. It answers as a comment.
+   */
+  const startReview = async (entry: EnvironmentIssueEntry) => {
+    const plan = launchPlan(entry);
+    if (plan === null) {
+      report(
+        m(msg("The review could not be started")),
+        new Error(m(msg("No model is available in this project."))),
+      );
+      return;
+    }
+    const release = hold(boardCardId(entry));
+    if (release === null) return;
+    const result = await launch(entry, plan, {
+      title: boardReviewTitle(entry),
+      text: boardReviewPrompt(entry, handOff.reviewInstructions),
+    });
+    release();
+    if (result._tag === "Failure") {
+      report(m(msg("The review could not be started")), squashAtomCommandFailure(result));
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt("Reviewing {key}", { key: entry.displayKey }),
+      description: gt("The review is posted as a comment on the issue."),
+    });
   };
 
   const onDragEnd = (event: DragEndEvent) => {
@@ -552,6 +614,7 @@ export function BoardPage() {
                 }
                 onCycle={(target, cycle) => void setField(target, "cycle", cycle)}
                 onStartThread={(target) => void startThread(target)}
+                onReview={(target) => void startReview(target)}
               />
             ))}
           </BoardColumnView>
@@ -693,15 +756,20 @@ export function BoardPage() {
                     setHandOff({ ...handOff, model: model === "project" ? "project" : "opus" })
                   }
                 >
-                  <MenuRadioItem value="opus" disabled={!handOff.autoSend}>
+                  <MenuRadioItem value="opus">
                     {/* oxlint-disable-next-line t3code/no-untranslated-copy -- a model's product name */}
                     Claude Opus 5.5
                   </MenuRadioItem>
-                  <MenuRadioItem value="project" disabled={!handOff.autoSend}>
+                  <MenuRadioItem value="project">
                     <T>The project's default model</T>
                   </MenuRadioItem>
                 </MenuRadioGroup>
               </MenuGroup>
+              <MenuSeparator />
+              <MenuItem onClick={() => setEditingReview(true)}>
+                <ScanSearchIcon />
+                <T>Edit the review instructions…</T>
+              </MenuItem>
             </MenuPopup>
           </Menu>
           <Button
@@ -730,6 +798,14 @@ export function BoardPage() {
         />
       )}
 
+      {editingReview ? (
+        <BoardReviewDialog
+          instructions={handOff.reviewInstructions}
+          onSave={(reviewInstructions) => setHandOff({ ...handOff, reviewInstructions })}
+          onClose={() => setEditingReview(false)}
+        />
+      ) : null}
+
       {importing ? (
         <BoardImportDialog
           candidates={importable}
@@ -745,6 +821,17 @@ export function BoardPage() {
           className="absolute inset-y-0 end-0 z-20 flex w-[min(92vw,40rem)] flex-col border-s bg-background shadow-xl [-webkit-app-region:no-drag] [&_*]:[scrollbar-width:none]"
         >
           <div className="flex h-(--workspace-topbar-height) min-h-(--workspace-topbar-height) shrink-0 items-center justify-end gap-1 px-3">
+            {canBoardReview(opened) ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={handingOff.has(boardCardId(opened))}
+                onClick={() => void startReview(opened)}
+              >
+                <ScanSearchIcon aria-hidden />
+                <T>Review with AI</T>
+              </Button>
+            ) : null}
             <Button
               size="xs"
               variant="outline"

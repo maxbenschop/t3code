@@ -141,6 +141,16 @@ describe("BoardFlowReactor", () => {
     });
   });
 
+  it.effect("leaves the card of an issue under independent review where it is", () => {
+    const world = makeWorld({ "WEB-1": "In Review" });
+    world.message = "Independent review of WEB-1: the header";
+    return Effect.gen(function* () {
+      yield* play(world, [run("run.created", "queued"), run("run.updated", "running")]);
+      assert.deepStrictEqual(world.links, []);
+      assert.strictEqual(world.states.get("WEB-1"), "In Review");
+    });
+  });
+
   it.effect("moves a finished run's card to review, and a new run's back", () => {
     const world = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);
     const review: Array<string | undefined> = [];

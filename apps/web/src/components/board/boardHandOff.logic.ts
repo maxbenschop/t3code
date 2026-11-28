@@ -1,4 +1,5 @@
 import {
+  BOARD_REVIEW_MESSAGE_PREFIX,
   BOARD_TRACKER_KIND,
   ProviderDriverKind,
   type ModelSelection,
@@ -14,6 +15,8 @@ export const BoardHandOffSettings = Schema.Struct({
   /** Start the agent at once and stay on the board, rather than open a draft to send by hand. */
   autoSend: Schema.Boolean,
   model: Schema.Literals(["opus", "project"]),
+  /** What a reviewer is told, when somebody rewrote it; absent for the default. */
+  reviewInstructions: Schema.optional(Schema.String),
 });
 export type BoardHandOffSettings = typeof BoardHandOffSettings.Type;
 
@@ -72,4 +75,42 @@ export function boardHandOffModelSelection(input: {
   return claude === undefined
     ? input.projectDefault
     : { instanceId: claude.instanceId, model: BOARD_HAND_OFF_OPUS_MODEL };
+}
+
+/**
+ * What an independent reviewer is told. `{key}` stands for the issue's key. It asks for proof
+ * over opinion, since a reviewer told to review pads its findings unless nothing is an answer.
+ */
+export const DEFAULT_BOARD_REVIEW_INSTRUCTIONS = `You are reviewing work somebody else did. You did not write it, you have no stake in it, and you have not seen the conversation that produced it. Judge only what is in the repository. Do not change any code, and do not link this thread to the issue.
+
+1. Read the issue with read_issue (key {key}). What it asks for is the standard the work is judged by.
+2. Find the change: a pull request linked to the issue if there is one, otherwise this repository's uncommitted and unpushed work (git status, git diff, and git log against the default branch).
+3. Review it, most important first:
+   - Correctness: bugs, wrong logic, broken behaviour that worked before.
+   - The issue: does it do everything asked, and nothing unrelated?
+   - Security: untrusted input, secrets, permissions, injection.
+   - Failure and edge cases: empty, missing, huge, concurrent, repeated.
+   - Tests: would they fail if this change were reverted or subtly broken?
+   - Fit: does it follow the code around it and the project's own instructions?
+4. Before believing a problem, read the code around the change: the callers, the configuration, and anything that already handles the case. Argue the author's side first. Run the tests or the code when that settles the question.
+5. Report a problem only when you can give the file and line, the concrete input or state that triggers it, and what goes wrong. Leave out style preferences, anything a linter or type checker reports, and problems that were there before this change. Finding nothing is a valid result: do not pad the review.
+6. Post the review on the issue with comment_on_issue, in this shape:
+   - First line: "Verdict: approve" or "Verdict: changes needed".
+   - Findings, most severe first, each marked blocker, should fix or minor, with file:line, what triggers it, and a suggested fix.
+   - What you checked, and what you could not check.
+Do not change the issue's state.`;
+
+export function boardReviewPrompt(
+  issue: { displayKey: string; title: string },
+  instructions: string | undefined,
+): string {
+  const body = (instructions?.trim() || DEFAULT_BOARD_REVIEW_INSTRUCTIONS).replaceAll(
+    "{key}",
+    issue.displayKey,
+  );
+  return `${BOARD_REVIEW_MESSAGE_PREFIX}${issue.displayKey}: ${issue.title}\n\n${body}`;
+}
+
+export function boardReviewTitle(issue: { displayKey: string; title: string }): string {
+  return `Review ${issue.displayKey}: ${issue.title}`.slice(0, TITLE_LIMIT).trim();
 }

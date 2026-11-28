@@ -3,6 +3,7 @@
  * it hands over, done when the thread settles or its pull request merges. Only board issues move.
  */
 import {
+  BOARD_REVIEW_MESSAGE_PREFIX,
   BOARD_TRACKER_KIND,
   type BoardStateName,
   type IssueRef,
@@ -108,7 +109,9 @@ const make = Effect.gen(function* () {
     const { messages } = yield* projections.getThreadRecords(thread.id, ["messages"], {
       messageIds: [messageId],
     });
-    const keys = boardKeysIn(messages.map((message) => message.text).join("\n"));
+    const text = messages.map((message) => message.text).join("\n");
+    if (text.startsWith(BOARD_REVIEW_MESSAGE_PREFIX)) return;
+    const keys = boardKeysIn(text);
     if (keys.length === 0) return;
     const scope = yield* issues.projectScope(thread.projectId);
     if (scope.tracker !== BOARD_TRACKER_KIND) return;

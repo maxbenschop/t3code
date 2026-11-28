@@ -9,6 +9,7 @@ import {
   boardImportLabel,
   boardPriorityOf,
   threadIssueKeyOf,
+  type BoardStateName,
   type EnvironmentId,
   type IssueListResult,
   type IssueScopeRef,
@@ -62,9 +63,16 @@ export function boardEntries(
   );
 }
 
+/** A board issue whose work is waiting to be looked at. */
+export function canBoardReview(entry: Pick<EnvironmentIssueEntry, "tracker" | "state">): boolean {
+  return isBoardEntry(entry) && entry.state.name === BOARD_REVIEW_STATE;
+}
+
 export function isBoardEntry(entry: Pick<EnvironmentIssueEntry, "tracker">): boolean {
   return entry.tracker === BOARD_TRACKER_KIND;
 }
+
+const BOARD_REVIEW_STATE: BoardStateName = "In Review";
 
 const projectLabelKey = (entry: EnvironmentIssueEntry, label: string) =>
   `${entry.environmentId}\u0000${entry.projectId}\u0000${label}`;
