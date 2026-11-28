@@ -19,7 +19,8 @@ ditto -x -k "$ZIP" "$STAGE"
 NEW="$(find "$STAGE" -maxdepth 1 -name '*.app' | head -1)"
 codesign --verify --deep --strict "$NEW"
 
-running() { pgrep -f "$TARGET/Contents/MacOS/" >/dev/null 2>&1; }
+# A fixed-string match: the app's name has parentheses, which pgrep would read as a pattern.
+running() { ps -axo command= | grep -qF "$TARGET/Contents/MacOS/"; }
 if running; then
   board_log "Waiting for $(basename "$TARGET" .app) to quit…"
   while running; do /bin/sleep 1; done
