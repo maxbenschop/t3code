@@ -1,0 +1,231 @@
+import {
+  BOARD_TRACKER_KIND,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  type IssueDetail,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as BoardFlowReactor from "./BoardFlowReactor.ts";
+import * as IssueService from "./IssueService.ts";
+
+const THREAD_ID = ThreadId.make("thread-1");
+const PROJECT_ID = ProjectId.make("project-1");
+const MESSAGE_ID = MessageId.make("message-1");
+const SCOPE = { projectId: PROJECT_ID, tracker: BOARD_TRACKER_KIND, host: "board", scope: "WEB" };
+
+const linkTo = (key: string, tracker: string = BOARD_TRACKER_KIND): ThreadIssueLink =>
+  ({ ...SCOPE, tracker, key, displayKey: key, title: key, url: `t3code://board/${key}` }) as never;
+
+interface World {
+  /** Board issues by key, and the column each stands in. */
+  readonly states: Map<string, string>;
+  links: ReadonlyArray<ThreadIssueLink>;
+  message: string;
+  pendingRequest: boolean;
+}
+
+const makeWorld = (states: Record<string, string>, linked: ReadonlyArray<string> = []): World => ({
+  states: new Map(Object.entries(states)),
+  links: linked.map((key) => linkTo(key)),
+  message: "",
+  pendingRequest: false,
+});
+
+const threadOf = (world: World): OrchestrationV2AppThread =>
+  ({ id: THREAD_ID, projectId: PROJECT_ID, issues: world.links }) as never;
+
+const layerFor = (world: World) =>
+  BoardFlowReactor.layer.pipe(
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.empty } as never),
+    ),
+    Layer.provide(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        findThread: () => Effect.succeed(threadOf(world)),
+        getThreadRecords: () =>
+          Effect.succeed({
+            messages: [{ text: world.message }],
+            runtimeRequests: world.pendingRequest ? [{ status: "pending" }] : [],
+          }),
+      } as never),
+    ),
+    Layer.provide(
+      Layer.mock(IssueService.IssueService)({
+        detail: (input) =>
+          Effect.succeed({ state: { name: world.states.get(input.key) } } as IssueDetail),
+        setState: (input) => Effect.sync(() => void world.states.set(input.key, input.state)),
+        projectScope: () => Effect.succeed(SCOPE),
+        linkMetadata: (input) =>
+          world.states.has(input.key)
+            ? Effect.succeed({ url: "u", displayKey: input.key, title: input.key } as never)
+            : Effect.fail({ _tag: "IssueNotFound" } as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ThreadIssueService.ThreadIssueService)({
+        link: (input) =>
+          Effect.sync(() => {
+            world.links = [...world.links, linkTo(input.ref.key)];
+            return { alreadyLinked: false };
+          }),
+      }),
+    ),
+  );
+
+const run = (type: "run.created" | "run.updated", status: string): OrchestrationV2DomainEvent =>
+  ({ type, threadId: THREAD_ID, payload: { status, userMessageId: MESSAGE_ID } }) as never;
+
+const threadEvent = (type: string, world: World, extra: object = {}): OrchestrationV2DomainEvent =>
+  ({ type, threadId: THREAD_ID, payload: { ...threadOf(world), ...extra } }) as never;
+
+type Step = OrchestrationV2DomainEvent | (() => void);
+
+/** One reactor over the world: events it handles in order, and what happens in between. */
+const play = (world: World, steps: ReadonlyArray<Step>) =>
+  Effect.gen(function* () {
+    const reactor = yield* BoardFlowReactor.BoardFlowReactor;
+    for (const step of steps) {
+      if (typeof step === "function") step();
+      else yield* reactor.handle(step);
+    }
+  }).pipe(Effect.provide(layerFor(world)));
+
+describe("boardFlowTarget", () => {
+  it("pulls an issue into progress from the columns around it", () => {
+    assert.strictEqual(BoardFlowReactor.boardFlowTarget("working", "Backlog"), "In Progress");
+    assert.strictEqual(BoardFlowReactor.boardFlowTarget("working", "Todo"), "In Progress");
+    assert.strictEqual(BoardFlowReactor.boardFlowTarget("working", "In Review"), "In Progress");
+    assert.strictEqual(BoardFlowReactor.boardFlowTarget("working", "Done"), null);
+  });
+
+  it("promotes only what the work put in progress", () => {
+    assert.strictEqual(BoardFlowReactor.boardFlowTarget("finished", "In Progress"), "In Review");
+    assert.strictEqual(BoardFlowReactor.boardFlowTarget("finished", "Todo"), null);
+    assert.strictEqual(BoardFlowReactor.boardFlowTarget("closed", "In Review"), "Done");
+    assert.strictEqual(BoardFlowReactor.boardFlowTarget("closed", "Canceled"), null);
+  });
+});
+
+describe("boardKeysIn", () => {
+  it("finds the keys a message names, once each", () => {
+    assert.deepStrictEqual(
+      BoardFlowReactor.boardKeysIn("Work on WEB-12: fix it. See web-12 and API-3, not UTF-8x."),
+      ["WEB-12", "API-3"],
+    );
+  });
+});
+
+describe("BoardFlowReactor", () => {
+  it.effect("carries a card from the message that names it to review", () => {
+    const world = makeWorld({ "WEB-1": "Todo", "WEB-2": "Todo" });
+    world.message = "Work on WEB-1: the header. Unrelated: WEB-99, API-1.";
+    return Effect.gen(function* () {
+      yield* play(world, [run("run.created", "queued"), run("run.updated", "running")]);
+      assert.deepStrictEqual(
+        world.links.map((link) => link.key),
+        ["WEB-1"],
+      );
+      assert.strictEqual(world.states.get("WEB-1"), "In Progress");
+      assert.strictEqual(world.states.get("WEB-2"), "Todo");
+    });
+  });
+
+  it.effect("moves a finished run's card to review, and a new run's back", () => {
+    const world = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);
+    const review: Array<string | undefined> = [];
+    return Effect.gen(function* () {
+      yield* play(world, [
+        run("run.updated", "running"),
+        run("run.updated", "completed"),
+        () => void review.push(world.states.get("WEB-1")),
+        run("run.updated", "running"),
+      ]);
+      assert.deepStrictEqual(review, ["In Review"]);
+      assert.strictEqual(world.states.get("WEB-1"), "In Progress");
+    });
+  });
+
+  it.effect("leaves a card where somebody dragged it mid-run", () => {
+    const world = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);
+    return Effect.gen(function* () {
+      yield* play(world, [
+        run("run.updated", "running"),
+        () => void world.states.set("WEB-1", "Backlog"),
+        run("run.updated", "running"),
+        run("run.updated", "completed"),
+      ]);
+      assert.strictEqual(world.states.get("WEB-1"), "Backlog");
+    });
+  });
+
+  it.effect("keeps a card in progress while the agent waits on an answer or failed", () => {
+    const asked = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);
+    asked.pendingRequest = true;
+    const failed = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);
+    return Effect.gen(function* () {
+      yield* play(asked, [run("run.updated", "running"), run("run.updated", "completed")]);
+      assert.strictEqual(asked.states.get("WEB-1"), "In Progress");
+      yield* play(failed, [run("run.updated", "running"), run("run.updated", "failed")]);
+      assert.strictEqual(failed.states.get("WEB-1"), "In Progress");
+    });
+  });
+
+  it.effect("moves a card linked while its thread is already working", () => {
+    const world = makeWorld({ "WEB-1": "Todo" });
+    const before: Array<string | undefined> = [];
+    return Effect.gen(function* () {
+      yield* play(world, [
+        run("run.updated", "running"),
+        () => {
+          before.push(world.states.get("WEB-1"));
+          world.links = [linkTo("WEB-1")];
+        },
+        threadEvent("thread.issue-synced", { ...world, links: [linkTo("WEB-1")] }),
+      ]);
+      assert.deepStrictEqual(before, ["Todo"]);
+      assert.strictEqual(world.states.get("WEB-1"), "In Progress");
+    });
+  });
+
+  it.effect("closes a card when its thread settles or its pull request merges", () => {
+    const settled = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+    const merged = makeWorld({ "WEB-1": "In Progress" }, ["WEB-1"]);
+    const open = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+    return Effect.gen(function* () {
+      yield* play(settled, [threadEvent("thread.settled", settled)]);
+      assert.strictEqual(settled.states.get("WEB-1"), "Done");
+      yield* play(merged, [
+        threadEvent("thread.pull-request-synced", merged, {
+          pullRequests: [{ snapshot: { state: "merged" } }],
+        }),
+      ]);
+      assert.strictEqual(merged.states.get("WEB-1"), "Done");
+      yield* play(open, [
+        threadEvent("thread.pull-request-synced", open, {
+          pullRequests: [{ snapshot: { state: "open" } }],
+        }),
+      ]);
+      assert.strictEqual(open.states.get("WEB-1"), "In Review");
+    });
+  });
+
+  it.effect("leaves another tracker's issue alone", () => {
+    const world = makeWorld({ "WEB-1": "Todo" });
+    world.links = [linkTo("WEB-1", "github")];
+    return Effect.gen(function* () {
+      yield* play(world, [run("run.updated", "running")]);
+      assert.strictEqual(world.states.get("WEB-1"), "Todo");
+    });
+  });
+});

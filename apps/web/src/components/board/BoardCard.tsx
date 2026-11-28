@@ -45,7 +45,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { issueTrackerPresentation } from "../issue/issuePresentation";
-import { boardCardId, isBoardEntry } from "./board.logic";
+import { boardCardId, isBoardEntry, type BoardLinkedThreads } from "./board.logic";
 
 export const BOARD_PRIORITY_PRESENTATION = {
   urgent: { label: msg("Urgent", { $context: "issue priority" }), Icon: CircleAlertIcon },
@@ -64,7 +64,7 @@ function BoardCardBody({
 }: {
   entry: EnvironmentIssueEntry;
   showProject: boolean;
-  linkedThreads: number;
+  linkedThreads: BoardLinkedThreads | undefined;
 }) {
   const resolve = useMessages();
   const gt = useGT();
@@ -112,12 +112,17 @@ function BoardCardBody({
           ))}
         </span>
       ) : null}
-      {entry.assignees.length > 0 || entry.commentCount > 0 || linkedThreads > 0 ? (
+      {entry.assignees.length > 0 || entry.commentCount > 0 || linkedThreads !== undefined ? (
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          {linkedThreads > 0 ? (
+          {linkedThreads?.working ? (
+            <span className="inline-flex items-center gap-1 text-foreground">
+              <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-primary" />
+              <T context="an agent is working on this issue right now">Working</T>
+            </span>
+          ) : linkedThreads !== undefined ? (
             <span className="inline-flex items-center gap-0.5 tabular-nums">
               <MessagesSquareIcon role="img" aria-label={gt("Linked threads")} className="size-3" />
-              {linkedThreads}
+              {linkedThreads.count}
             </span>
           ) : null}
           {entry.commentCount > 0 ? (
@@ -151,7 +156,7 @@ const CARD_CLASS =
 export function BoardCardPreview({ entry }: { entry: EnvironmentIssueEntry }) {
   return (
     <div className={cn(CARD_CLASS, "cursor-grabbing shadow-lg")}>
-      <BoardCardBody entry={entry} showProject={false} linkedThreads={0} />
+      <BoardCardBody entry={entry} showProject={false} linkedThreads={undefined} />
     </div>
   );
 }
@@ -170,7 +175,7 @@ function BoardCardImpl({
   entry: EnvironmentIssueEntry;
   /** Only when the board spans more than one project, where the key alone may not place it. */
   showProject: boolean;
-  linkedThreads: number;
+  linkedThreads: BoardLinkedThreads | undefined;
   cycles: ReadonlyArray<string>;
   canWrite: boolean;
   onOpen: (entry: EnvironmentIssueEntry) => void;

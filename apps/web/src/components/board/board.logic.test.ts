@@ -8,7 +8,7 @@ import {
   boardColumns,
   boardCycles,
   boardEntries,
-  boardLinkedThreadCounts,
+  boardLinkedThreads,
   boardImportCandidates,
   boardLinkKey,
   boardMoveTarget,
@@ -161,13 +161,21 @@ describe("board", () => {
   });
 
   it("counts the threads linked to an issue in its own environment", () => {
-    const counts = boardLinkedThreadCounts([
-      { environmentId: ENVIRONMENT, issues: [entries[0]!] },
-      { environmentId: ENVIRONMENT, issues: [entries[0]!, entries[1]!] },
-      { environmentId: "env-2" as EnvironmentId, issues: [entries[0]!] },
-      { environmentId: ENVIRONMENT },
-    ]);
-    expect(counts.get(boardLinkKey(ENVIRONMENT, entries[0]!))).toBe(2);
-    expect(counts.get(boardLinkKey(ENVIRONMENT, entries[1]!))).toBe(1);
+    const linked = boardLinkedThreads(
+      [
+        { environmentId: ENVIRONMENT, issues: [entries[0]!], working: false },
+        { environmentId: ENVIRONMENT, issues: [entries[0]!, entries[1]!], working: true },
+        { environmentId: "env-2" as EnvironmentId, issues: [entries[0]!], working: false },
+        { environmentId: ENVIRONMENT, working: true },
+        { environmentId: ENVIRONMENT, issues: [entries[2]!], working: false },
+      ],
+      (thread) => thread.working,
+    );
+    expect(linked.get(boardLinkKey(ENVIRONMENT, entries[0]!))).toEqual({ count: 2, working: true });
+    expect(linked.get(boardLinkKey(ENVIRONMENT, entries[1]!))).toEqual({ count: 1, working: true });
+    expect(linked.get(boardLinkKey(ENVIRONMENT, entries[2]!))).toEqual({
+      count: 1,
+      working: false,
+    });
   });
 });

@@ -11,6 +11,7 @@ import {
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   BOARD_DEFAULT_STATE,
   BOARD_TRACKER_HOST,
@@ -95,7 +96,7 @@ import {
   boardCycles,
   boardEntries,
   boardImportCandidates,
-  boardLinkedThreadCounts,
+  boardLinkedThreads,
   boardLinkKey,
   boardMoveTarget,
   boardScopes,
@@ -189,7 +190,7 @@ export function BoardPage() {
     capableEnvironments.some((e) => e.environmentId === project.environmentId),
   );
   const cycles = boardCycles(entries);
-  const linkedThreads = boardLinkedThreadCounts(threads);
+  const linkedThreads = boardLinkedThreads(threads, isThreadWorking);
 
   const [moves, setMoves] = useState<ReadonlyMap<string, PendingMove>>(new Map());
   const [dragging, setDragging] = useState<string | null>(null);
@@ -316,8 +317,9 @@ export function BoardPage() {
 
   const startThread = (entry: EnvironmentIssueEntry) =>
     void handleNewThread(scopeProjectRef(entry.environmentId, entry.projectId), {
-      // Sent to an agent, so it stays English like the tool names it cites.
-      prompt: `Work on ${entry.displayKey}: ${entry.title}\n\nRead it with read_issue (key ${entry.displayKey}), link it to this thread, and move it to In Progress when you start.`,
+      // Sent to an agent, so it stays English like the tool name it cites. Naming the key is what
+      // links the issue to the thread; the server moves the card from there.
+      prompt: `Work on ${entry.displayKey}: ${entry.title}\n\nRead it with read_issue (key ${entry.displayKey}) first.`,
     });
 
   const onDragEnd = (event: DragEndEvent) => {
@@ -382,7 +384,7 @@ export function BoardPage() {
                 key={boardCardId(entry)}
                 entry={entry}
                 showProject={chosenProject === null && scopes.length > 1}
-                linkedThreads={linkedThreads.get(boardLinkKey(entry.environmentId, entry)) ?? 0}
+                linkedThreads={linkedThreads.get(boardLinkKey(entry.environmentId, entry))}
                 cycles={cycles}
                 onOpen={setOpened}
                 onPriority={(target, priority: BoardPriority | null) =>

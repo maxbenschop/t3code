@@ -169,21 +169,36 @@ export function boardCycles(entries: ReadonlyArray<EnvironmentIssueEntry>): Read
   );
 }
 
-/** How many threads each issue is linked from, keyed as `boardLinkKey` spells an issue. */
-export function boardLinkedThreadCounts(
-  threads: ReadonlyArray<{
+export interface BoardLinkedThreads {
+  readonly count: number;
+  /** An agent is running in one of them right now. */
+  readonly working: boolean;
+}
+
+/** The threads each issue is linked from, keyed as `boardLinkKey` spells an issue. */
+export function boardLinkedThreads<
+  Thread extends {
     readonly environmentId: EnvironmentId;
     readonly issues?: ReadonlyArray<ThreadIssueKey> | undefined;
-  }>,
-): ReadonlyMap<string, number> {
-  const counts = new Map<string, number>();
+  },
+>(
+  threads: ReadonlyArray<Thread>,
+  isWorking: (thread: Thread) => boolean,
+): ReadonlyMap<string, BoardLinkedThreads> {
+  const linked = new Map<string, BoardLinkedThreads>();
   for (const thread of threads) {
-    for (const issue of thread.issues ?? []) {
+    if (thread.issues === undefined || thread.issues.length === 0) continue;
+    const working = isWorking(thread);
+    for (const issue of thread.issues) {
       const key = boardLinkKey(thread.environmentId, issue);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      const before = linked.get(key);
+      linked.set(key, {
+        count: (before?.count ?? 0) + 1,
+        working: working || (before?.working ?? false),
+      });
     }
   }
-  return counts;
+  return linked;
 }
 
 export function boardLinkKey(environmentId: EnvironmentId, issue: ThreadIssueKey): string {
