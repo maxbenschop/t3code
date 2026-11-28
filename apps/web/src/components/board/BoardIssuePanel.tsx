@@ -146,105 +146,109 @@ export function BoardIssuePanel({
   const issue = rendered.kind === "issue" ? (rendered as IssueSurface) : null;
 
   return (
-    <RightPanelTabs
-      mode="inline"
-      open={panelState.isOpen}
-      keybindings={keybindings}
-      getShortcutContext={getShortcutContext}
-      widthStorageKey="t3code:board-panel-width"
-      defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2.5)}
-      surfaces={presence.value?.surfaces ?? []}
-      environmentId={environmentId}
-      activeSurfaceId={rendered.id}
-      pendingSurfaceIds={EMPTY_SET}
-      previewSessions={EMPTY_RECORD}
-      desktopByTabId={EMPTY_RECORD}
-      terminalLabelsById={EMPTY_MAP}
-      onActivate={(surface) =>
-        useRightPanelStore.getState().activateSurface(BOARD_PANEL_REF, surface.id)
-      }
-      onCloseSurface={closeSurface}
-      onCloseOtherSurfaces={(surface) =>
-        useRightPanelStore.getState().closeOtherSurfaces(BOARD_PANEL_REF, surface.id)
-      }
-      onCloseSurfacesToRight={(surface) =>
-        useRightPanelStore.getState().closeSurfacesToRight(BOARD_PANEL_REF, surface.id)
-      }
-      onCloseAllSurfaces={() => useRightPanelStore.getState().closeAllSurfaces(BOARD_PANEL_REF)}
-      onMoveSurface={(surfaceId, toIndex) =>
-        useRightPanelStore.getState().moveSurface(BOARD_PANEL_REF, surfaceId, toIndex)
-      }
-      onCopyFilePath={() => undefined}
-      onAddBrowser={() => undefined}
-      onAddBrowserInProfile={() => undefined}
-      onAddTerminal={() => undefined}
-      onAddDiff={() => undefined}
-      onAddFiles={() => undefined}
-      onAddPullRequest={() => undefined}
-      onAddPullRequests={() => undefined}
-      onAddDevice={() => undefined}
-      browserAvailable={false}
-      terminalAvailable={false}
-      diffAvailable={false}
-      filesAvailable={false}
-      pullRequestAvailable={false}
-      pullRequestsAvailable={false}
-      deviceAvailable={false}
-    >
-      <PullRequestMarkdownPanelContext value={BOARD_PANEL_REF}>
-        {issue !== null ? (
-          <div className="flex h-full min-h-0 flex-col">
-            {entry === null ? null : (
-              <div className="flex shrink-0 items-center justify-end gap-1 border-b px-3 py-1.5">
-                {renderActions(entry)}
+    // The panel's tabs are bare pills, which read as tabs beside a thread's many. A board often
+    // has one open, where a lone pill reads as a label: here each is outlined on a ruled strip.
+    <div className="contents [&_[data-active-tab]]:border [&_[data-active-tab]]:border-border [&_[data-active-tab=true]]:border-ring/50 [&_[data-active-tab=true]]:shadow-xs/5 [&_[data-right-panel-tabbar]]:border-b">
+      <RightPanelTabs
+        mode="inline"
+        open={panelState.isOpen}
+        keybindings={keybindings}
+        getShortcutContext={getShortcutContext}
+        widthStorageKey="t3code:board-panel-width"
+        defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2.5)}
+        surfaces={presence.value?.surfaces ?? []}
+        environmentId={environmentId}
+        activeSurfaceId={rendered.id}
+        pendingSurfaceIds={EMPTY_SET}
+        previewSessions={EMPTY_RECORD}
+        desktopByTabId={EMPTY_RECORD}
+        terminalLabelsById={EMPTY_MAP}
+        onActivate={(surface) =>
+          useRightPanelStore.getState().activateSurface(BOARD_PANEL_REF, surface.id)
+        }
+        onCloseSurface={closeSurface}
+        onCloseOtherSurfaces={(surface) =>
+          useRightPanelStore.getState().closeOtherSurfaces(BOARD_PANEL_REF, surface.id)
+        }
+        onCloseSurfacesToRight={(surface) =>
+          useRightPanelStore.getState().closeSurfacesToRight(BOARD_PANEL_REF, surface.id)
+        }
+        onCloseAllSurfaces={() => useRightPanelStore.getState().closeAllSurfaces(BOARD_PANEL_REF)}
+        onMoveSurface={(surfaceId, toIndex) =>
+          useRightPanelStore.getState().moveSurface(BOARD_PANEL_REF, surfaceId, toIndex)
+        }
+        onCopyFilePath={() => undefined}
+        onAddBrowser={() => undefined}
+        onAddBrowserInProfile={() => undefined}
+        onAddTerminal={() => undefined}
+        onAddDiff={() => undefined}
+        onAddFiles={() => undefined}
+        onAddPullRequest={() => undefined}
+        onAddPullRequests={() => undefined}
+        onAddDevice={() => undefined}
+        browserAvailable={false}
+        terminalAvailable={false}
+        diffAvailable={false}
+        filesAvailable={false}
+        pullRequestAvailable={false}
+        pullRequestsAvailable={false}
+        deviceAvailable={false}
+      >
+        <PullRequestMarkdownPanelContext value={BOARD_PANEL_REF}>
+          {issue !== null ? (
+            <div className="flex h-full min-h-0 flex-col">
+              {entry === null ? null : (
+                <div className="flex shrink-0 items-center justify-end gap-1 border-b px-3 py-1.5">
+                  {renderActions(entry)}
+                </div>
+              )}
+              <div className="min-h-0 flex-1">
+                <IssueDetailPanel
+                  key={`${environmentId}:${issue.id}`}
+                  environmentId={environmentId}
+                  listEntry={entry}
+                  reference={{
+                    projectId: issue.projectId as ProjectId,
+                    tracker: issue.tracker as IssueTrackerKind,
+                    ...(issue.host ? { host: issue.host } : {}),
+                    scope: issue.scope,
+                    key: issue.key,
+                  }}
+                  onSelectPullRequest={(reference) =>
+                    useRightPanelStore.getState().openPullRequest(BOARD_PANEL_REF, {
+                      projectId: reference.projectId,
+                      repository: reference.repository,
+                      number: reference.number,
+                      ...(reference.host === undefined ? {} : { host: reference.host }),
+                      environmentId,
+                    })
+                  }
+                  onSelectIssue={({ host, ...reference }) =>
+                    useRightPanelStore.getState().openIssue(BOARD_PANEL_REF, {
+                      ...reference,
+                      ...(host === undefined ? {} : { host }),
+                      environmentId,
+                    })
+                  }
+                />
               </div>
-            )}
-            <div className="min-h-0 flex-1">
-              <IssueDetailPanel
-                key={`${environmentId}:${issue.id}`}
-                environmentId={environmentId}
-                listEntry={entry}
-                reference={{
-                  projectId: issue.projectId as ProjectId,
-                  tracker: issue.tracker as IssueTrackerKind,
-                  ...(issue.host ? { host: issue.host } : {}),
-                  scope: issue.scope,
-                  key: issue.key,
-                }}
-                onSelectPullRequest={(reference) =>
-                  useRightPanelStore.getState().openPullRequest(BOARD_PANEL_REF, {
-                    projectId: reference.projectId,
-                    repository: reference.repository,
-                    number: reference.number,
-                    ...(reference.host === undefined ? {} : { host: reference.host }),
-                    environmentId,
-                  })
-                }
-                onSelectIssue={({ host, ...reference }) =>
-                  useRightPanelStore.getState().openIssue(BOARD_PANEL_REF, {
-                    ...reference,
-                    ...(host === undefined ? {} : { host }),
-                    environmentId,
-                  })
-                }
-              />
             </div>
-          </div>
-        ) : rendered.kind === "pull-request" ? (
-          <PullRequestDetailPanel
-            key={rendered.id}
-            getShortcutContext={getShortcutContext}
-            shortcutsEnabled={panelSurface?.id === rendered.id}
-            environmentId={environmentId}
-            reference={{
-              projectId: rendered.projectId as ProjectId,
-              repository: rendered.repository,
-              number: rendered.number,
-              ...(rendered.host ? { host: rendered.host } : {}),
-            }}
-          />
-        ) : null}
-      </PullRequestMarkdownPanelContext>
-    </RightPanelTabs>
+          ) : rendered.kind === "pull-request" ? (
+            <PullRequestDetailPanel
+              key={rendered.id}
+              getShortcutContext={getShortcutContext}
+              shortcutsEnabled={panelSurface?.id === rendered.id}
+              environmentId={environmentId}
+              reference={{
+                projectId: rendered.projectId as ProjectId,
+                repository: rendered.repository,
+                number: rendered.number,
+                ...(rendered.host ? { host: rendered.host } : {}),
+              }}
+            />
+          ) : null}
+        </PullRequestMarkdownPanelContext>
+      </RightPanelTabs>
+    </div>
   );
 }
