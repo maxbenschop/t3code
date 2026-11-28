@@ -1,0 +1,62 @@
+import type { ModelSelection, ServerProvider } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  BOARD_HAND_OFF_OPUS_MODEL,
+  boardHandOffModelSelection,
+  boardHandOffPrompt,
+  boardHandOffTitle,
+} from "./boardHandOff.logic";
+
+const provider = (instanceId: string, driver: string, usable = true) =>
+  ({
+    instanceId,
+    driver,
+    enabled: usable,
+    installed: true,
+    status: usable ? "ready" : "error",
+    models: [],
+  }) as unknown as ServerProvider;
+
+const CODEX_DEFAULT = { instanceId: "codex", model: "gpt-6" } as unknown as ModelSelection;
+
+describe("boardHandOffModelSelection", () => {
+  it("runs on Opus when a Claude provider can take it", () => {
+    expect(
+      boardHandOffModelSelection({
+        preference: "opus",
+        providers: [provider("codex", "codex"), provider("claudeAgent", "claudeAgent")],
+        projectDefault: CODEX_DEFAULT,
+      }),
+    ).toEqual({ instanceId: "claudeAgent", model: BOARD_HAND_OFF_OPUS_MODEL });
+  });
+
+  it("falls back to the project's model without a usable Claude provider", () => {
+    expect(
+      boardHandOffModelSelection({
+        preference: "opus",
+        providers: [provider("codex", "codex"), provider("claudeAgent", "claudeAgent", false)],
+        projectDefault: CODEX_DEFAULT,
+      }),
+    ).toEqual(CODEX_DEFAULT);
+  });
+
+  it("keeps the project's model when that is what was asked for", () => {
+    expect(
+      boardHandOffModelSelection({
+        preference: "project",
+        providers: [provider("claudeAgent", "claudeAgent")],
+        projectDefault: CODEX_DEFAULT,
+      }),
+    ).toEqual(CODEX_DEFAULT);
+  });
+});
+
+describe("the hand-off message", () => {
+  it("names the issue key, which is what links the thread to it", () => {
+    const issue = { displayKey: "WEB-12", title: "Fix the header" };
+    expect(boardHandOffPrompt(issue)).toContain("WEB-12");
+    expect(boardHandOffTitle(issue)).toBe("WEB-12: Fix the header");
+    expect(boardHandOffTitle({ displayKey: "WEB-1", title: "x".repeat(400) }).length).toBe(120);
+  });
+});

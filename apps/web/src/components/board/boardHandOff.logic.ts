@@ -1,0 +1,55 @@
+import { ProviderDriverKind, type ModelSelection, type ServerProvider } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { deriveProviderInstanceEntries } from "../../providerInstances";
+
+export const BOARD_HAND_OFF_STORAGE_KEY = "t3code:board:hand-off";
+
+export const BoardHandOffSettings = Schema.Struct({
+  /** Start the agent at once and stay on the board, rather than open a draft to send by hand. */
+  autoSend: Schema.Boolean,
+  model: Schema.Literals(["opus", "project"]),
+});
+export type BoardHandOffSettings = typeof BoardHandOffSettings.Type;
+
+export const DEFAULT_BOARD_HAND_OFF_SETTINGS: BoardHandOffSettings = {
+  autoSend: true,
+  model: "opus",
+};
+
+const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+export const BOARD_HAND_OFF_OPUS_MODEL = "claude-opus-5-5";
+
+const TITLE_LIMIT = 120;
+
+/** Naming the key is what links the issue to the thread; the server moves the card from there. */
+export function boardHandOffPrompt(issue: { displayKey: string; title: string }): string {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to an agent, and cites a tool by name
+  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (key ${issue.displayKey}) first.`;
+}
+
+export function boardHandOffTitle(issue: { displayKey: string; title: string }): string {
+  return `${issue.displayKey}: ${issue.title}`.slice(0, TITLE_LIMIT).trim();
+}
+
+/**
+ * The model a handed-off issue runs on: Opus on a usable Claude provider when that is asked for
+ * and there is one, else what a new thread in the project would start on.
+ */
+export function boardHandOffModelSelection(input: {
+  readonly preference: BoardHandOffSettings["model"];
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly projectDefault: ModelSelection | null;
+}): ModelSelection | null {
+  if (input.preference === "project") return input.projectDefault;
+  const usable = deriveProviderInstanceEntries(input.providers).filter(
+    (entry) => entry.driverKind === CLAUDE_DRIVER && entry.enabled && entry.isAvailable,
+  );
+  const claude =
+    usable.find((entry) => entry.instanceId === input.projectDefault?.instanceId) ??
+    usable.find((entry) => entry.isDefault) ??
+    usable[0];
+  return claude === undefined
+    ? input.projectDefault
+    : { instanceId: claude.instanceId, model: BOARD_HAND_OFF_OPUS_MODEL };
+}

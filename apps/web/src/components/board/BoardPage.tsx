@@ -35,6 +35,7 @@ import {
   LoaderCircleIcon,
   PlusIcon,
   RefreshCwIcon,
+  Settings2Icon,
   SquareKanbanIcon,
   XIcon,
   type LucideIcon,
@@ -62,6 +63,8 @@ import {
 import {
   Menu,
   MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
   MenuRadioGroup,
@@ -88,6 +91,24 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { BoardCard, BoardCardPreview } from "./BoardCard";
 import { boardViewToRemember, rememberBoardView } from "./boardMemory";
+import {
+  BOARD_HAND_OFF_STORAGE_KEY,
+  BoardHandOffSettings,
+  DEFAULT_BOARD_HAND_OFF_SETTINGS,
+  boardHandOffModelSelection,
+  boardHandOffPrompt,
+  boardHandOffTitle,
+} from "./boardHandOff.logic";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { newMessageId, newThreadId } from "~/lib/utils";
+import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentServerConfigsAtom } from "~/state/server";
+import { threadEnvironment } from "~/state/threads";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { DEFAULT_INTERACTION_MODE } from "~/types";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { BoardProjectPicker } from "./BoardProjectPicker";
 import { BoardImportDialog } from "./BoardImportDialog";
 import { BoardIssueDialog, type BoardIssueScope } from "./BoardIssueDialog";
@@ -199,6 +220,13 @@ export function BoardPage() {
   const [composing, setComposing] = useState<string | null>(null);
   const [opened, setOpened] = useState<EnvironmentIssueEntry | null>(null);
   const [importing, setImporting] = useState(false);
+  const [handingOff, setHandingOff] = useState<ReadonlySet<string>>(new Set());
+  const [handOff, setHandOff] = useLocalStorage(
+    BOARD_HAND_OFF_STORAGE_KEY,
+    DEFAULT_BOARD_HAND_OFF_SETTINGS,
+    BoardHandOffSettings,
+  );
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const isOpened = opened !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener held while the issue panel is open, which takes no focus of its own
   useEffect(() => {
@@ -319,12 +347,80 @@ export function BoardPage() {
     refreshIssueLists(entry.environmentId);
   };
 
-  const startThread = (entry: EnvironmentIssueEntry) =>
+  const openDraft = (entry: EnvironmentIssueEntry) =>
     void handleNewThread(scopeProjectRef(entry.environmentId, entry.projectId), {
-      // Sent to an agent, so it stays English like the tool name it cites. Naming the key is what
-      // links the issue to the thread; the server moves the card from there.
-      prompt: `Work on ${entry.displayKey}: ${entry.title}\n\nRead it with read_issue (key ${entry.displayKey}) first.`,
+      prompt: boardHandOffPrompt(entry),
     });
+
+  /** Starts an agent on the issue and stays on the board; the card moves as the agent works. */
+  const startThread = async (entry: EnvironmentIssueEntry) => {
+    if (!handOff.autoSend) return openDraft(entry);
+    const project = projects.find(
+      (candidate) =>
+        candidate.environmentId === entry.environmentId && candidate.id === entry.projectId,
+    );
+    const config = appAtomRegistry.get(environmentServerConfigsAtom).get(entry.environmentId);
+    const serverSettings = config?.settings ?? DEFAULT_SERVER_SETTINGS;
+    const providers = config?.providers ?? [];
+    const projectSettings = resolveProjectSettings(serverSettings, entry.projectId, project);
+    const modelSelection = boardHandOffModelSelection({
+      preference: handOff.model,
+      providers,
+      projectDefault:
+        projectSettings.settings.defaultModelSelection ??
+        resolveProjectDefaultProviderModelSelection(providers, serverSettings, entry.projectId),
+    });
+    // Nothing to run it on from here: the draft's own picker says what is missing.
+    if (project === undefined || modelSelection === null) return openDraft(entry);
+    const cardId = boardCardId(entry);
+    if (handingOff.has(cardId)) return;
+    setHandingOff((current) => new Set(current).add(cardId));
+    const createdAt = new Date().toISOString();
+    const title = boardHandOffTitle(entry);
+    const runtimeMode = projectSettings.settings.defaultRuntimeMode;
+    const result = await startTurn({
+      environmentId: entry.environmentId,
+      input: {
+        threadId: newThreadId(),
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: boardHandOffPrompt(entry),
+          attachments: [],
+        },
+        modelSelection,
+        runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+        bootstrap: {
+          createThread: {
+            projectId: entry.projectId,
+            title,
+            modelSelection,
+            runtimeMode,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            branch: null,
+            worktreePath: null,
+            createdAt,
+          },
+        },
+        createdAt,
+      },
+    });
+    setHandingOff((current) => {
+      const next = new Set(current);
+      next.delete(cardId);
+      return next;
+    });
+    if (result._tag === "Failure") {
+      report(m(msg("The issue could not be handed to an agent")), squashAtomCommandFailure(result));
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt("Handed {key} to an agent", { key: entry.displayKey }),
+    });
+    refreshIssueLists(entry.environmentId);
+  };
 
   const onDragEnd = (event: DragEndEvent) => {
     setDragging(null);
@@ -400,7 +496,7 @@ export function BoardPage() {
                   void setField(target, "priority", priority)
                 }
                 onCycle={(target, cycle) => void setField(target, "cycle", cycle)}
-                onStartThread={startThread}
+                onStartThread={(target) => void startThread(target)}
               />
             ))}
           </BoardColumnView>
@@ -507,6 +603,52 @@ export function BoardPage() {
               </MenuItem>
             </MenuPopup>
           </Menu>
+          <Menu>
+            <SharedTooltipTrigger
+              render={
+                <MenuTrigger
+                  aria-label={gt("Board settings")}
+                  render={<Button size="icon" variant="outline" />}
+                >
+                  <Settings2Icon />
+                </MenuTrigger>
+              }
+              label={gt("Board settings")}
+            />
+            <MenuPopup align="end">
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Hand to agent</T>
+                </MenuGroupLabel>
+                <MenuCheckboxItem
+                  checked={handOff.autoSend}
+                  onCheckedChange={(autoSend) => setHandOff({ ...handOff, autoSend })}
+                >
+                  <T>Start right away and stay on the board</T>
+                </MenuCheckboxItem>
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T context="which AI model a handed-off issue runs on">Model</T>
+                </MenuGroupLabel>
+                <MenuRadioGroup
+                  value={handOff.model}
+                  onValueChange={(model) =>
+                    setHandOff({ ...handOff, model: model === "project" ? "project" : "opus" })
+                  }
+                >
+                  <MenuRadioItem value="opus" disabled={!handOff.autoSend}>
+                    {/* oxlint-disable-next-line t3code/no-untranslated-copy -- a model's product name */}
+                    Claude Opus 5.5
+                  </MenuRadioItem>
+                  <MenuRadioItem value="project" disabled={!handOff.autoSend}>
+                    <T>The project's default model</T>
+                  </MenuRadioItem>
+                </MenuRadioGroup>
+              </MenuGroup>
+            </MenuPopup>
+          </Menu>
           <Button
             size="icon"
             variant="outline"
@@ -551,10 +693,8 @@ export function BoardPage() {
             <Button
               size="xs"
               variant="outline"
-              onClick={() => {
-                setOpened(null);
-                startThread(opened);
-              }}
+              disabled={handingOff.has(boardCardId(opened))}
+              onClick={() => void startThread(opened)}
             >
               <BotIcon aria-hidden />
               <T>Hand to agent</T>
