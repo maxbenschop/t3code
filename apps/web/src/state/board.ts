@@ -11,3 +11,9 @@ export const boardIssueRead = createEnvironmentRpcCommand(connectionAtomRuntime,
   label: "environment-data:board:issue-read",
   tag: WS_METHODS.issuesDetail,
 });
+
+/** The branch a project folder is on, asked when a hand-off needs a worktree cut from it. */
+export const boardCheckoutStatus = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:board:checkout-status",
+  tag: WS_METHODS.vcsRefreshStatus,
+});

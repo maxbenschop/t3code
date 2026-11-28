@@ -17,6 +17,11 @@ export const BoardHandOffSettings = Schema.Struct({
   model: Schema.Literals(["opus", "project"]),
   /** Close the open issue once an agent or a reviewer was started from it. Absent means yes. */
   closePanel: Schema.optional(Schema.Boolean),
+  /**
+   * Where a handed-off agent works: a worktree of its own, the project folder, or absent for
+   * whatever the project's own new threads use.
+   */
+  workspace: Schema.optional(Schema.Literals(["worktree", "local"])),
   /** How far the board carries a handed-off issue by itself; absent leaves each step to a person. */
   autopilot: Schema.optional(Schema.Literals(BOARD_AUTOPILOT_MODES)),
   /** What a reviewer is told, when somebody rewrote it; absent for the default. */

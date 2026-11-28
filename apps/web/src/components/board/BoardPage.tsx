@@ -8,7 +8,7 @@ import {
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
@@ -90,7 +90,8 @@ import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useProjects, useThreadShells } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { boardIssueRead } from "~/state/board";
+import { boardCheckoutStatus, boardIssueRead } from "~/state/board";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { issueEnvironment, refreshIssueLists, useIssueList } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -128,6 +129,7 @@ import {
   boardCopyFields,
   canBoardReview,
   boardLinkedThreads,
+  boardVisibleColumns,
   boardLinkKey,
   boardMoveTarget,
   boardScopes,
@@ -140,6 +142,7 @@ const OPEN_LIMIT = 200;
 const CLOSED_LIMIT = 50;
 const ALL_PROJECTS = "";
 const AUTOPILOT_OFF = "off";
+const WORKSPACE_PROJECT = "project";
 const ALL_CYCLES = "";
 
 /** The open columns each get a mark of their own; closed ones keep the issue pages' marks. */
@@ -170,6 +173,7 @@ export function BoardPage() {
   const handleNewThread = useNewThreadHandler();
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const readIssue = useAtomCommand(boardIssueRead, { reportFailure: false });
+  const checkoutStatus = useAtomCommand(boardCheckoutStatus, { reportFailure: false });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
 
   const capableEnvironments = environments.filter(
@@ -222,7 +226,23 @@ export function BoardPage() {
     capableEnvironments.some((e) => e.environmentId === project.environmentId),
   );
   const cycles = boardCycles(entries);
-  const linkedThreads = boardLinkedThreads(threads, isThreadWorking);
+  const linkedThreads = boardLinkedThreads(threads, (thread) =>
+    isThreadWorking(thread)
+      ? "working"
+      : thread.hasPendingApprovals || thread.hasPendingUserInput
+        ? "needs-input"
+        : "idle",
+  );
+  const linkedTo = (entry: EnvironmentIssueEntry) =>
+    linkedThreads.get(boardLinkKey(entry.environmentId, entry));
+  const openThread = (entry: EnvironmentIssueEntry) => {
+    const lead = linkedTo(entry)?.lead;
+    if (lead === undefined) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(lead.environmentId, lead.id)),
+    });
+  };
 
   const [moves, setMoves] = useState<ReadonlyMap<string, PendingMove>>(new Map());
   const [dragging, setDragging] = useState<string | null>(null);
@@ -241,16 +261,27 @@ export function BoardPage() {
   const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const createIssue = useAtomCommand(issueEnvironment.create, { reportFailure: false });
   const isOpened = opened !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener held while the issue panel is open, which takes no focus of its own
+  // Linear's key for a new issue; off while a dialog is up, where a letter is just a letter.
+  const canCompose = scopes.length > 0 && composing === null && !importing && !editingReview;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener for the board's own keys, which belong to no focused element
   useEffect(() => {
-    if (!isOpened) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      // A menu or dialog above the panel takes the key first and marks it handled.
-      if (event.key === "Escape" && !event.defaultPrevented) setOpened(null);
+      // A menu, dialog or field takes the key first.
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape" && isOpened) return setOpened(null);
+      const target = event.target;
+      const typing =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest("input, textarea, select") !== null);
+      if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key.toLowerCase() === "c" && canCompose) {
+        event.preventDefault();
+        setComposing(BOARD_DEFAULT_STATE);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpened]);
+  }, [isOpened, canCompose]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const entryById = new Map(entries.map((entry) => [boardCardId(entry), entry]));
@@ -384,7 +415,14 @@ export function BoardPage() {
     });
     return project === undefined || modelSelection === null
       ? null
-      : { modelSelection, runtimeMode: projectSettings.settings.defaultRuntimeMode };
+      : {
+          project,
+          modelSelection,
+          runtimeMode: projectSettings.settings.defaultRuntimeMode,
+          worktree:
+            (handOff.workspace ?? projectSettings.settings.defaultThreadEnvMode) === "worktree",
+          startFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
+        };
   };
 
   /** Starts a thread in the issue's project folder without opening it. */
@@ -392,7 +430,19 @@ export function BoardPage() {
     entry: EnvironmentIssueEntry,
     plan: NonNullable<ReturnType<typeof launchPlan>>,
     message: { readonly title: string; readonly text: string },
+    /** The checkout to work in, when the work is already somewhere: a reviewer joins it. */
+    existing?: { readonly worktreePath: string | null; readonly branch: string | null },
   ) => {
+    // A worktree is cut from the branch the project folder is on, as a new thread's would be.
+    const checkout =
+      existing === undefined && plan.worktree
+        ? await checkoutStatus({
+            environmentId: entry.environmentId,
+            input: { cwd: plan.project.workspaceRoot },
+          })
+        : null;
+    const baseBranch =
+      checkout?._tag === "Success" && checkout.value.isRepo ? checkout.value.refName : null;
     const createdAt = new Date().toISOString();
     const threadId = newThreadId();
     const result = await startTurn({
@@ -415,10 +465,22 @@ export function BoardPage() {
             modelSelection: plan.modelSelection,
             runtimeMode: plan.runtimeMode,
             interactionMode: DEFAULT_INTERACTION_MODE,
-            branch: null,
-            worktreePath: null,
+            branch: existing?.branch ?? baseBranch,
+            worktreePath: existing?.worktreePath ?? null,
             createdAt,
           },
+          // Without a repository there is nothing to cut one from: the folder itself is used.
+          ...(baseBranch === null
+            ? {}
+            : {
+                prepareWorktree: {
+                  projectCwd: plan.project.workspaceRoot,
+                  baseBranch,
+                  requireWorktree: true,
+                  ...(plan.startFromOrigin ? { startFromOrigin: true } : {}),
+                },
+                runSetupScript: true,
+              }),
         },
         createdAt,
       },
@@ -538,10 +600,17 @@ export function BoardPage() {
     }
     const release = hold(boardCardId(entry));
     if (release === null) return;
-    const result = await launch(entry, plan, {
-      title: boardReviewTitle(entry),
-      text: boardReviewPrompt(entry, handOff.reviewInstructions),
-    });
+    const worker = linkedTo(entry)?.lead;
+    const result = await launch(
+      entry,
+      plan,
+      {
+        title: boardReviewTitle(entry),
+        text: boardReviewPrompt(entry, handOff.reviewInstructions),
+      },
+      // Where the work is, or the project folder when no thread is known to have done it.
+      { worktreePath: worker?.worktreePath ?? null, branch: worker?.branch ?? null },
+    );
     release();
     if (result._tag === "Failure") {
       report(m(msg("The review could not be started")), squashAtomCommandFailure(result));
@@ -609,7 +678,7 @@ export function BoardPage() {
           opened !== null && "pe-164 sm:pe-164",
         )}
       >
-        {columns.map((column) => (
+        {boardVisibleColumns(columns, dragging !== null).map((column) => (
           <BoardColumnView
             key={column.state.name}
             state={column.state}
@@ -621,7 +690,9 @@ export function BoardPage() {
                 key={boardCardId(entry)}
                 entry={entry}
                 showProject={chosenProject === null && scopes.length > 1}
-                linkedThreads={linkedThreads.get(boardLinkKey(entry.environmentId, entry))}
+                linkedThreads={linkedTo(entry)}
+                onOpenThread={openThread}
+                onMove={(target, state) => void move(target, state)}
                 cycles={cycles}
                 onOpen={setOpened}
                 onPriority={(target, priority: BoardPriority | null) =>
@@ -788,6 +859,31 @@ export function BoardPage() {
                   </MenuRadioItem>
                   <MenuRadioItem value="done">
                     <T>Review and fix until it passes, then mark it done</T>
+                  </MenuRadioItem>
+                </MenuRadioGroup>
+              </MenuGroup>
+              <MenuSeparator />
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Where the agent works</T>
+                </MenuGroupLabel>
+                <MenuRadioGroup
+                  value={handOff.workspace ?? WORKSPACE_PROJECT}
+                  onValueChange={(next) =>
+                    setHandOff({
+                      ...handOff,
+                      workspace: next === "worktree" || next === "local" ? next : undefined,
+                    })
+                  }
+                >
+                  <MenuRadioItem value={WORKSPACE_PROJECT}>
+                    <T>As the project's new threads do</T>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="worktree">
+                    <T>A worktree of its own for each issue</T>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="local">
+                    <T>The project folder</T>
                   </MenuRadioItem>
                 </MenuRadioGroup>
               </MenuGroup>

@@ -2,13 +2,16 @@ import { useDraggable } from "@dnd-kit/core";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import {
   BOARD_PRIORITIES,
+  BOARD_WORKFLOW,
   boardAutopilotOf,
   boardCycleOf,
   boardPriorityOf,
   isBoardFieldLabel,
   type BoardPriority,
+  type IssueState,
 } from "@t3tools/contracts";
 import {
+  ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
   EllipsisIcon,
@@ -50,7 +53,13 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { issueTrackerPresentation } from "../issue/issuePresentation";
-import { boardCardId, canBoardReview, isBoardEntry, type BoardLinkedThreads } from "./board.logic";
+import {
+  boardCardId,
+  boardColumnOf,
+  canBoardReview,
+  isBoardEntry,
+  type BoardLinkedThreads,
+} from "./board.logic";
 
 export const BOARD_PRIORITY_PRESENTATION = {
   urgent: { label: msg("Urgent", { $context: "issue priority" }), Icon: CircleAlertIcon },
@@ -69,7 +78,7 @@ function BoardCardBody({
 }: {
   entry: EnvironmentIssueEntry;
   showProject: boolean;
-  linkedThreads: BoardLinkedThreads | undefined;
+  linkedThreads: Pick<BoardLinkedThreads, "count" | "activity"> | undefined;
 }) {
   const resolve = useMessages();
   const gt = useGT();
@@ -134,10 +143,17 @@ function BoardCardBody({
       ) : null}
       {entry.assignees.length > 0 || entry.commentCount > 0 || linkedThreads !== undefined ? (
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          {linkedThreads?.working ? (
+          {linkedThreads?.activity === "working" ? (
             <span className="inline-flex items-center gap-1 text-foreground">
               <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-primary" />
               <T context="an agent is working on this issue right now">Working</T>
+            </span>
+          ) : linkedThreads?.activity === "needs-input" ? (
+            <span className="inline-flex items-center gap-1 text-warning-foreground">
+              <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+              <T context="the agent on this issue is waiting for the person to answer or approve">
+                Needs you
+              </T>
             </span>
           ) : linkedThreads !== undefined ? (
             <span className="inline-flex items-center gap-0.5 tabular-nums">
@@ -192,11 +208,13 @@ function BoardCardImpl({
   onCycle,
   onStartThread,
   onReview,
+  onOpenThread,
+  onMove,
 }: {
   entry: EnvironmentIssueEntry;
   /** Only when the board spans more than one project, where the key alone may not place it. */
   showProject: boolean;
-  linkedThreads: BoardLinkedThreads | undefined;
+  linkedThreads: Pick<BoardLinkedThreads, "count" | "activity"> | undefined;
   cycles: ReadonlyArray<string>;
   canWrite: boolean;
   onOpen: (entry: EnvironmentIssueEntry) => void;
@@ -204,6 +222,8 @@ function BoardCardImpl({
   onCycle: (entry: EnvironmentIssueEntry, cycle: string | null) => void;
   onStartThread: (entry: EnvironmentIssueEntry) => void;
   onReview: (entry: EnvironmentIssueEntry) => void;
+  onOpenThread: (entry: EnvironmentIssueEntry) => void;
+  onMove: (entry: EnvironmentIssueEntry, column: IssueState) => void;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -232,6 +252,21 @@ function BoardCardImpl({
         <BoardCardBody entry={entry} showProject={showProject} linkedThreads={linkedThreads} />
       </button>
       <div className="absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-card opacity-0 group-focus-within/board-card:opacity-100 group-hover/board-card:opacity-100 has-[[data-popup-open]]:opacity-100">
+        {linkedThreads === undefined ? null : (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Open the thread working on {key}", { key: entry.displayKey })}
+                onClick={() => onOpenThread(entry)}
+              >
+                <MessagesSquareIcon />
+              </Button>
+            }
+            label={gt("Open thread")}
+          />
+        )}
         {canBoardReview(entry) ? (
           <SharedTooltipTrigger
             render={
@@ -277,6 +312,38 @@ function BoardCardImpl({
                 <ScanSearchIcon />
                 <T>Review with AI</T>
               </MenuItem>
+            ) : null}
+            {linkedThreads === undefined ? null : (
+              <MenuItem onClick={() => onOpenThread(entry)}>
+                <MessagesSquareIcon />
+                <T>Open thread</T>
+              </MenuItem>
+            )}
+            {canWrite ? (
+              <>
+                <MenuSeparator />
+                <MenuSub>
+                  <MenuSubTrigger>
+                    <ArrowRightIcon />
+                    <T context="menu, moves an issue to another column">Move to</T>
+                  </MenuSubTrigger>
+                  <MenuSubPopup>
+                    <MenuRadioGroup
+                      value={boardColumnOf(entry)}
+                      onValueChange={(next) => {
+                        const column = BOARD_WORKFLOW.find((state) => state.name === next);
+                        if (column !== undefined) onMove(entry, column);
+                      }}
+                    >
+                      {BOARD_WORKFLOW.map((state) => (
+                        <MenuRadioItem key={state.name} value={state.name} closeOnClick>
+                          {state.name}
+                        </MenuRadioItem>
+                      ))}
+                    </MenuRadioGroup>
+                  </MenuSubPopup>
+                </MenuSub>
+              </>
             ) : null}
             {canWrite && isBoardEntry(entry) ? (
               <>

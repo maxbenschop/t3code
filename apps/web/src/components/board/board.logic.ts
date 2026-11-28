@@ -191,36 +191,63 @@ export function boardCycles(entries: ReadonlyArray<EnvironmentIssueEntry>): Read
   );
 }
 
-export interface BoardLinkedThreads {
+/** What a linked thread is doing, the way the sidebar tells threads apart. */
+export type BoardThreadActivity = "working" | "needs-input" | "idle";
+
+const ACTIVITY_RANK: Record<BoardThreadActivity, number> = {
+  working: 2,
+  "needs-input": 1,
+  idle: 0,
+};
+
+export interface BoardLinkedThreads<Thread = unknown> {
   readonly count: number;
-  /** An agent is running in one of them right now. */
-  readonly working: boolean;
+  /** The busiest of them: working over waiting on a person over idle. */
+  readonly activity: BoardThreadActivity;
+  /** The thread to open or to review the work of: the busiest, then the latest touched. */
+  readonly lead: Thread;
 }
 
 /** The threads each issue is linked from, keyed as `boardLinkKey` spells an issue. */
 export function boardLinkedThreads<
   Thread extends {
     readonly environmentId: EnvironmentId;
+    readonly updatedAt: string;
     readonly issues?: ReadonlyArray<ThreadIssueKey> | undefined;
   },
 >(
   threads: ReadonlyArray<Thread>,
-  isWorking: (thread: Thread) => boolean,
-): ReadonlyMap<string, BoardLinkedThreads> {
-  const linked = new Map<string, BoardLinkedThreads>();
+  activityOf: (thread: Thread) => BoardThreadActivity,
+): ReadonlyMap<string, BoardLinkedThreads<Thread>> {
+  const linked = new Map<string, BoardLinkedThreads<Thread>>();
   for (const thread of threads) {
     if (thread.issues === undefined || thread.issues.length === 0) continue;
-    const working = isWorking(thread);
+    const activity = activityOf(thread);
     for (const issue of thread.issues) {
       const key = boardLinkKey(thread.environmentId, issue);
       const before = linked.get(key);
+      const leads =
+        before === undefined ||
+        ACTIVITY_RANK[activity] > ACTIVITY_RANK[before.activity] ||
+        (activity === before.activity && thread.updatedAt > before.lead.updatedAt);
       linked.set(key, {
         count: (before?.count ?? 0) + 1,
-        working: working || (before?.working ?? false),
+        activity: leads ? activity : before.activity,
+        lead: leads ? thread : before.lead,
       });
     }
   }
   return linked;
+}
+
+/** The columns to draw: an empty Canceled column shows only as somewhere to drop a card. */
+export function boardVisibleColumns(
+  columns: ReadonlyArray<BoardColumn>,
+  dragging: boolean,
+): ReadonlyArray<BoardColumn> {
+  return columns.filter(
+    (column) => column.state.name !== "Canceled" || column.cards.length > 0 || dragging,
+  );
 }
 
 export function boardLinkKey(environmentId: EnvironmentId, issue: ThreadIssueKey): string {

@@ -9,6 +9,7 @@ import {
   boardCycles,
   boardEntries,
   boardLinkedThreads,
+  boardVisibleColumns,
   boardImportCandidates,
   boardLinkKey,
   boardMoveTarget,
@@ -160,22 +161,47 @@ describe("board", () => {
     expect(boardMoveTarget(workflow, OPEN, column("Canceled"))).toBeNull();
   });
 
-  it("counts the threads linked to an issue in its own environment", () => {
+  it("counts the threads linked to an issue and leads with the busiest", () => {
+    const thread = (
+      id: string,
+      issues: ReadonlyArray<(typeof entries)[number]>,
+      activity: "working" | "needs-input" | "idle",
+      updatedAt = "2026-11-01T00:00:00.000Z",
+      environmentId = ENVIRONMENT,
+    ) => ({ id, environmentId, issues, activity, updatedAt });
     const linked = boardLinkedThreads(
       [
-        { environmentId: ENVIRONMENT, issues: [entries[0]!], working: false },
-        { environmentId: ENVIRONMENT, issues: [entries[0]!, entries[1]!], working: true },
-        { environmentId: "env-2" as EnvironmentId, issues: [entries[0]!], working: false },
-        { environmentId: ENVIRONMENT, working: true },
-        { environmentId: ENVIRONMENT, issues: [entries[2]!], working: false },
+        thread("idle-old", [entries[0]!], "idle"),
+        thread("working", [entries[0]!, entries[1]!], "working"),
+        thread("elsewhere", [entries[0]!], "working", undefined, "env-2" as EnvironmentId),
+        thread("asks", [entries[2]!], "needs-input"),
+        thread("idle-new", [entries[2]!], "idle", "2026-11-02T00:00:00.000Z"),
+        thread("idle-a", [entries[3]!], "idle"),
+        thread("idle-b", [entries[3]!], "idle", "2026-11-03T00:00:00.000Z"),
       ],
-      (thread) => thread.working,
+      (candidate) => candidate.activity,
     );
-    expect(linked.get(boardLinkKey(ENVIRONMENT, entries[0]!))).toEqual({ count: 2, working: true });
-    expect(linked.get(boardLinkKey(ENVIRONMENT, entries[1]!))).toEqual({ count: 1, working: true });
-    expect(linked.get(boardLinkKey(ENVIRONMENT, entries[2]!))).toEqual({
-      count: 1,
-      working: false,
-    });
+    const of = (index: number) => linked.get(boardLinkKey(ENVIRONMENT, entries[index]!));
+    expect(of(0)).toMatchObject({ count: 2, activity: "working", lead: { id: "working" } });
+    expect(of(1)).toMatchObject({ count: 1, activity: "working" });
+    expect(of(2)).toMatchObject({ count: 2, activity: "needs-input", lead: { id: "asks" } });
+    expect(of(3)).toMatchObject({ count: 2, activity: "idle", lead: { id: "idle-b" } });
+  });
+
+  it("draws an empty Canceled column only while a card is being dragged", () => {
+    const columns = boardColumns(entries, { query: "", cycle: null }, new Map());
+    const names = (dragging: boolean) =>
+      boardVisibleColumns(columns, dragging).map((column) => column.state.name);
+    expect(names(true)).toContain("Canceled");
+    expect(names(false)).not.toContain("Canceled");
+    expect(names(false)).toContain("Backlog");
+    const canceled = boardColumns(
+      [...entries, issue(9, "Canceled")],
+      { query: "", cycle: null },
+      new Map(),
+    );
+    expect(boardVisibleColumns(canceled, false).map((column) => column.state.name)).toContain(
+      "Canceled",
+    );
   });
 });
