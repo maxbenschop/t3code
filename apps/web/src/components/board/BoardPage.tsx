@@ -535,7 +535,7 @@ export function BoardPage() {
     toastManager.add({
       type: "success",
       title: gt("Reviewing {key}", { key: entry.displayKey }),
-      description: gt("The review is posted as a comment on the issue."),
+      description: gt("It comments on the issue, and moves it back to Todo if changes are needed."),
     });
   };
 

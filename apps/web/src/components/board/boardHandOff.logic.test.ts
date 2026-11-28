@@ -89,6 +89,7 @@ describe("the review message", () => {
     expect(prompt.startsWith("Independent review of WEB-12: Fix the header")).toBe(true);
     expect(prompt).toContain("read_issue (key WEB-12)");
     expect(prompt).not.toContain("{key}");
+    expect(prompt).toContain('move it to "Todo"');
   });
 
   it("uses rewritten instructions, and the default again once they are blank", () => {

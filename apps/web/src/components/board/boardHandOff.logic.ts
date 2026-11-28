@@ -48,7 +48,7 @@ export function boardHandOffPrompt(issue: {
       ? ""
       : ` It is a copy of ${issue.copiedFrom}: name that one in commits and pull requests.`;
   // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to an agent, and cites a tool by name
-  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (${how}) first.${origin}`;
+  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (${how}) first, comments included: an earlier review may list what is left to fix.${origin}`;
 }
 
 export function boardHandOffTitle(issue: { displayKey: string; title: string }): string {
@@ -98,7 +98,10 @@ export const DEFAULT_BOARD_REVIEW_INSTRUCTIONS = `You are reviewing work somebod
    - First line: "Verdict: approve" or "Verdict: changes needed".
    - Findings, most severe first, each marked blocker, should fix or minor, with file:line, what triggers it, and a suggested fix.
    - What you checked, and what you could not check.
-Do not change the issue's state.`;
+   If the change is a pull request, post the same review there as a comment too (gh pr comment).
+7. Then place the issue with set_issue_state:
+   - Changes needed, meaning at least one blocker or should-fix finding: move it to "Todo", so it is picked up again with your comment as the list of what to fix.
+   - Approve, including with only minor findings: leave it in "In Review" for a person to accept.`;
 
 export function boardReviewPrompt(
   issue: { displayKey: string; title: string },
