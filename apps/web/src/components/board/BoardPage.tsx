@@ -13,12 +13,10 @@ import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
-  BOARD_AUTOPILOT_MODES,
   BOARD_DEFAULT_STATE,
   BOARD_TRACKER_HOST,
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
-  boardAutopilotOf,
   boardReviewPrompt,
   boardReviewTitle,
   withBoardField,
@@ -68,8 +66,6 @@ import {
 import {
   Menu,
   MenuCheckboxItem,
-  MenuGroup,
-  MenuGroupLabel,
   MenuItem,
   MenuPopup,
   MenuRadioGroup,
@@ -103,9 +99,9 @@ import {
   DEFAULT_BOARD_HAND_OFF_SETTINGS,
   boardHandOffModelSelection,
   boardHandOffPrompt,
+  boardAgentName,
   boardHandOffTitle,
 } from "./boardHandOff.logic";
-import { BoardReviewDialog } from "./BoardReviewDialog";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { resolveProjectDefaultProviderModelSelection } from "~/providerInstances";
@@ -141,8 +137,6 @@ const OPEN_LIMIT = 200;
 /** Finished work piles up for ever; the board keeps the most recently closed. */
 const CLOSED_LIMIT = 50;
 const ALL_PROJECTS = "";
-const AUTOPILOT_OFF = "off";
-const WORKSPACE_PROJECT = "project";
 const ALL_CYCLES = "";
 
 /** The open columns each get a mark of their own; closed ones keep the issue pages' marks. */
@@ -249,9 +243,8 @@ export function BoardPage() {
   const [composing, setComposing] = useState<string | null>(null);
   const [opened, setOpened] = useState<EnvironmentIssueEntry | null>(null);
   const [importing, setImporting] = useState(false);
-  const [editingReview, setEditingReview] = useState(false);
   const [handingOff, setHandingOff] = useState<ReadonlySet<string>>(new Set());
-  const [handOff, setHandOff] = useLocalStorage(
+  const [handOff] = useLocalStorage(
     BOARD_HAND_OFF_STORAGE_KEY,
     DEFAULT_BOARD_HAND_OFF_SETTINGS,
     BoardHandOffSettings,
@@ -262,7 +255,7 @@ export function BoardPage() {
   const createIssue = useAtomCommand(issueEnvironment.create, { reportFailure: false });
   const isOpened = opened !== null;
   // Linear's key for a new issue; off while a dialog is up, where a letter is just a letter.
-  const canCompose = scopes.length > 0 && composing === null && !importing && !editingReview;
+  const canCompose = scopes.length > 0 && composing === null && !importing;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener for the board's own keys, which belong to no focused element
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -536,6 +529,7 @@ export function BoardPage() {
                 ...board,
                 ...copy,
                 labels: withBoardField(copy.labels, "autopilot", autopilot),
+                assignees: [boardAgentName(plan.modelSelection.model)],
               },
             });
       if (created._tag === "Failure") {
@@ -552,8 +546,20 @@ export function BoardPage() {
       if (!closesPanel && opened !== null && boardCardId(opened) === cardId) setOpened(entry);
     }
     // How far the board carries it afterwards rides on the issue, where the server reads it.
-    if (entry === picked && isBoardEntry(picked) && boardAutopilotOf(picked.labels) !== autopilot) {
-      await setField(picked, "autopilot", autopilot);
+    if (entry === picked && isBoardEntry(picked)) {
+      // The agent is the assignee, as whoever has an issue is; a reader sees who that is.
+      await update({
+        environmentId: picked.environmentId,
+        input: {
+          ...reference(picked),
+          labels: withBoardField(
+            picked.labels.map((label) => label.name),
+            "autopilot",
+            autopilot,
+          ),
+          assignees: [boardAgentName(plan.modelSelection.model)],
+        },
+      });
     }
     const copiedFrom = entry === picked ? undefined : picked.url;
     const result = await launch(entry, plan, {
@@ -606,7 +612,7 @@ export function BoardPage() {
       plan,
       {
         title: boardReviewTitle(entry),
-        text: boardReviewPrompt(entry, handOff.reviewInstructions),
+        text: boardReviewPrompt(entry),
       },
       // Where the work is, or the project folder when no thread is known to have done it.
       { worktreePath: worker?.worktreePath ?? null, branch: worker?.branch ?? null },
@@ -807,113 +813,19 @@ export function BoardPage() {
               </MenuItem>
             </MenuPopup>
           </Menu>
-          <Menu>
-            <SharedTooltipTrigger
-              render={
-                <MenuTrigger
-                  aria-label={gt("Board settings")}
-                  render={<Button size="icon" variant="outline" />}
-                >
-                  <Settings2Icon />
-                </MenuTrigger>
-              }
-              label={gt("Board settings")}
-            />
-            <MenuPopup align="end">
-              <MenuGroup>
-                <MenuGroupLabel>
-                  <T>Hand to agent</T>
-                </MenuGroupLabel>
-                <MenuCheckboxItem
-                  checked={handOff.autoSend}
-                  onCheckedChange={(autoSend) => setHandOff({ ...handOff, autoSend })}
-                >
-                  <T>Start right away and stay on the board</T>
-                </MenuCheckboxItem>
-                <MenuCheckboxItem
-                  checked={closesPanel}
-                  onCheckedChange={(closePanel) => setHandOff({ ...handOff, closePanel })}
-                >
-                  <T>Close the open issue after starting an agent or a review</T>
-                </MenuCheckboxItem>
-              </MenuGroup>
-              <MenuSeparator />
-              <MenuGroup>
-                <MenuGroupLabel>
-                  <T>When the agent finishes</T>
-                </MenuGroupLabel>
-                <MenuRadioGroup
-                  value={handOff.autopilot ?? AUTOPILOT_OFF}
-                  onValueChange={(next) =>
-                    setHandOff({
-                      ...handOff,
-                      autopilot: BOARD_AUTOPILOT_MODES.find((mode) => mode === next),
-                    })
-                  }
-                >
-                  <MenuRadioItem value={AUTOPILOT_OFF}>
-                    <T>Wait for me in review</T>
-                  </MenuRadioItem>
-                  <MenuRadioItem value="review">
-                    <T>Review and fix until it passes, then wait for me</T>
-                  </MenuRadioItem>
-                  <MenuRadioItem value="done">
-                    <T>Review and fix until it passes, then mark it done</T>
-                  </MenuRadioItem>
-                </MenuRadioGroup>
-              </MenuGroup>
-              <MenuSeparator />
-              <MenuGroup>
-                <MenuGroupLabel>
-                  <T>Where the agent works</T>
-                </MenuGroupLabel>
-                <MenuRadioGroup
-                  value={handOff.workspace ?? WORKSPACE_PROJECT}
-                  onValueChange={(next) =>
-                    setHandOff({
-                      ...handOff,
-                      workspace: next === "worktree" || next === "local" ? next : undefined,
-                    })
-                  }
-                >
-                  <MenuRadioItem value={WORKSPACE_PROJECT}>
-                    <T>As the project's new threads do</T>
-                  </MenuRadioItem>
-                  <MenuRadioItem value="worktree">
-                    <T>A worktree of its own for each issue</T>
-                  </MenuRadioItem>
-                  <MenuRadioItem value="local">
-                    <T>The project folder</T>
-                  </MenuRadioItem>
-                </MenuRadioGroup>
-              </MenuGroup>
-              <MenuSeparator />
-              <MenuGroup>
-                <MenuGroupLabel>
-                  <T context="which AI model a handed-off issue runs on">Model</T>
-                </MenuGroupLabel>
-                <MenuRadioGroup
-                  value={handOff.model}
-                  onValueChange={(model) =>
-                    setHandOff({ ...handOff, model: model === "project" ? "project" : "opus" })
-                  }
-                >
-                  <MenuRadioItem value="opus">
-                    {/* oxlint-disable-next-line t3code/no-untranslated-copy -- a model's product name */}
-                    Claude Opus 5.5
-                  </MenuRadioItem>
-                  <MenuRadioItem value="project">
-                    <T>The project's default model</T>
-                  </MenuRadioItem>
-                </MenuRadioGroup>
-              </MenuGroup>
-              <MenuSeparator />
-              <MenuItem onClick={() => setEditingReview(true)}>
-                <ScanSearchIcon />
-                <T>Edit the review instructions…</T>
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="icon"
+                variant="outline"
+                aria-label={gt("Board settings")}
+                onClick={() => void navigate({ to: "/settings/board" })}
+              >
+                <Settings2Icon />
+              </Button>
+            }
+            label={gt("Board settings")}
+          />
           <Button
             size="icon"
             variant="outline"
@@ -939,14 +851,6 @@ export function BoardPage() {
           onClose={() => setComposing(null)}
         />
       )}
-
-      {editingReview ? (
-        <BoardReviewDialog
-          instructions={handOff.reviewInstructions}
-          onSave={(reviewInstructions) => setHandOff({ ...handOff, reviewInstructions })}
-          onClose={() => setEditingReview(false)}
-        />
-      ) : null}
 
       {importing ? (
         <BoardImportDialog

@@ -24,8 +24,6 @@ export const BoardHandOffSettings = Schema.Struct({
   workspace: Schema.optional(Schema.Literals(["worktree", "local"])),
   /** How far the board carries a handed-off issue by itself; absent leaves each step to a person. */
   autopilot: Schema.optional(Schema.Literals(BOARD_AUTOPILOT_MODES)),
-  /** What a reviewer is told, when somebody rewrote it; absent for the default. */
-  reviewInstructions: Schema.optional(Schema.String),
 });
 export type BoardHandOffSettings = typeof BoardHandOffSettings.Type;
 
@@ -84,4 +82,9 @@ export function boardHandOffModelSelection(input: {
   return claude === undefined
     ? input.projectDefault
     : { instanceId: claude.instanceId, model: BOARD_HAND_OFF_OPUS_MODEL };
+}
+
+/** The name an agent goes by as an issue's assignee: its model, which is what tells agents apart. */
+export function boardAgentName(model: string): string {
+  return model.trim().slice(0, 60) || "agent";
 }

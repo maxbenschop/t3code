@@ -137,12 +137,12 @@ const REVIEW_TITLE_PREFIX = "Review ";
 const THREAD_TITLE_LIMIT = 120;
 
 /**
- * What an independent reviewer is told. `{key}` stands for the issue's key. It asks for proof
+ * What an independent reviewer is told, with `{key}` for the issue's key. It asks for proof
  * over opinion, since a reviewer told to review pads its findings unless nothing is an answer.
  */
-export const DEFAULT_BOARD_REVIEW_INSTRUCTIONS = `You are reviewing work somebody else did. You did not write it, you have no stake in it, and you have not seen the conversation that produced it. Judge only what is in the repository. Do not change any code, and do not link this thread to the issue.
+const BOARD_REVIEW_INSTRUCTIONS = `You are reviewing work somebody else did. You did not write it, you have no stake in it, and you have not seen the conversation that produced it. Judge only what is in the repository. Do not change any code, and do not link this thread to the issue.
 
-1. Read the issue with read_issue (key {key}). What it asks for is the standard the work is judged by.
+1. Read the issue with read_issue (key {key}). What it asks for is the standard the work is judged by. If the repository has a REVIEW.md, read it too: it holds this project's own review rules, and they bind as much as these.
 2. Find the change: a pull request linked to the issue if there is one, otherwise this repository's uncommitted and unpushed work (git status, git diff, and git log against the default branch).
 3. Review it, most important first:
    - Correctness: bugs, wrong logic, broken behaviour that worked before.
@@ -160,14 +160,11 @@ export const DEFAULT_BOARD_REVIEW_INSTRUCTIONS = `You are reviewing work somebod
    If the change is a pull request, post the same review there as a comment too (gh pr comment).
 Do not change the issue's state: the board places it from your verdict.`;
 
-export function boardReviewPrompt(
-  issue: { readonly displayKey: string; readonly title: string },
-  instructions?: string | undefined,
-): string {
-  const body = (instructions?.trim() || DEFAULT_BOARD_REVIEW_INSTRUCTIONS).replaceAll(
-    "{key}",
-    issue.displayKey,
-  );
+export function boardReviewPrompt(issue: {
+  readonly displayKey: string;
+  readonly title: string;
+}): string {
+  const body = BOARD_REVIEW_INSTRUCTIONS.replaceAll("{key}", issue.displayKey);
   return `${BOARD_REVIEW_MESSAGE_PREFIX}${issue.displayKey}: ${issue.title}\n\n${body}`;
 }
 
