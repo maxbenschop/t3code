@@ -1,6 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { boardImportLabel } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -20,6 +19,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { boardCopyFields } from "./board.logic";
 import type { BoardIssueScope } from "./BoardIssueDialog";
 
 /** One run copies at most this many, so a large repository cannot flood a board in one press. */
@@ -80,17 +80,7 @@ export function BoardImportDialog({
           ? detail
           : await create({
               environmentId,
-              input: {
-                ...board,
-                title: entry.title,
-                body: `${detail.value.body.trim()}\n\n---\nImported from ${entry.url}`.trim(),
-                labels: [
-                  boardImportLabel(entry),
-                  // A priority or cycle label on the original carries over as the board's own.
-                  ...entry.labels.map((label) => label.name),
-                ],
-                assignees: [],
-              },
+              input: { ...board, ...boardCopyFields(entry, detail.value.body) },
             });
       if (created._tag === "Failure") {
         refreshIssueLists(environmentId);

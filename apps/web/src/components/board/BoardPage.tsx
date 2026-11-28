@@ -119,6 +119,7 @@ import {
   boardCycles,
   boardEntries,
   boardImportCandidates,
+  boardCopyFields,
   boardLinkedThreads,
   boardLinkKey,
   boardMoveTarget,
@@ -228,6 +229,7 @@ export function BoardPage() {
   );
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
+  const createIssue = useAtomCommand(issueEnvironment.create, { reportFailure: false });
   const isOpened = opened !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener held while the issue panel is open, which takes no focus of its own
   useEffect(() => {
@@ -354,8 +356,9 @@ export function BoardPage() {
     });
 
   /** Starts an agent on the issue and stays on the board; the card moves as the agent works. */
-  const startThread = async (entry: EnvironmentIssueEntry) => {
-    if (!handOff.autoSend) return openDraft(entry);
+  const startThread = async (picked: EnvironmentIssueEntry) => {
+    if (!handOff.autoSend) return openDraft(picked);
+    let entry = picked;
     const project = projects.find(
       (candidate) =>
         candidate.environmentId === entry.environmentId && candidate.id === entry.projectId,
@@ -376,6 +379,47 @@ export function BoardPage() {
     const cardId = boardCardId(entry);
     if (handingOff.has(cardId)) return;
     setHandingOff((current) => new Set(current).add(cardId));
+    const release = () =>
+      setHandingOff((current) => {
+        const next = new Set(current);
+        next.delete(cardId);
+        return next;
+      });
+    // Only a board issue has the columns an agent's work moves a card through, so another
+    // tracker's issue is copied to the board first and the copy is what gets handed over.
+    const boardScope = isBoardEntry(picked)
+      ? undefined
+      : scopes.find(
+          (candidate) =>
+            candidate.environmentId === picked.environmentId &&
+            candidate.projectId === picked.projectId,
+        );
+    if (boardScope !== undefined) {
+      const detail = await readIssue({
+        environmentId: picked.environmentId,
+        input: reference(picked),
+      });
+      const { environmentId: _environmentId, projectTitle: _projectTitle, ...board } = boardScope;
+      const created =
+        detail._tag === "Failure"
+          ? detail
+          : await createIssue({
+              environmentId: picked.environmentId,
+              input: { ...board, ...boardCopyFields(picked, detail.value.body) },
+            });
+      if (created._tag === "Failure") {
+        release();
+        report(
+          m(msg("The issue could not be copied to the board")),
+          squashAtomCommandFailure(created),
+        );
+        return;
+      }
+      entry = { ...picked, ...board, host: board.host ?? BOARD_TRACKER_HOST, ...created.value };
+      refreshIssueLists(picked.environmentId);
+      if (opened !== null && boardCardId(opened) === cardId) setOpened(entry);
+    }
+    const copiedFrom = entry === picked ? undefined : picked.url;
     const createdAt = new Date().toISOString();
     const threadId = newThreadId();
     const title = boardHandOffTitle(entry);
@@ -387,7 +431,7 @@ export function BoardPage() {
         message: {
           messageId: newMessageId(),
           role: "user",
-          text: boardHandOffPrompt(entry),
+          text: boardHandOffPrompt({ ...entry, copiedFrom }),
           attachments: [],
         },
         modelSelection,
@@ -408,11 +452,7 @@ export function BoardPage() {
         createdAt,
       },
     });
-    setHandingOff((current) => {
-      const next = new Set(current);
-      next.delete(cardId);
-      return next;
-    });
+    release();
     if (result._tag === "Failure") {
       report(m(msg("The issue could not be handed to an agent")), squashAtomCommandFailure(result));
       return;

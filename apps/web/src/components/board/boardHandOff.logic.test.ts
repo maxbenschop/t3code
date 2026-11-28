@@ -61,6 +61,9 @@ describe("the hand-off message", () => {
       tracker: "board",
     };
     expect(boardHandOffPrompt(issue)).toContain("read_issue (key WEB-12)");
+    expect(
+      boardHandOffPrompt({ ...issue, copiedFrom: "https://github.com/o/r/issues/4" }),
+    ).toContain("copy of https://github.com/o/r/issues/4");
     expect(boardHandOffTitle(issue)).toBe("WEB-12: Fix the header");
     expect(boardHandOffTitle({ displayKey: "WEB-1", title: "x".repeat(400) }).length).toBe(120);
   });

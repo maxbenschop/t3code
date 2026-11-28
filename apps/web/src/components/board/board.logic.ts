@@ -76,6 +76,20 @@ export function boardImportCandidates(
   return entries.filter((entry) => !isBoardEntry(entry) && entry.state.category === "open");
 }
 
+/** What files a copy of another tracker's issue on a board: the import label ties the two. */
+export function boardCopyFields(entry: EnvironmentIssueEntry, body: string) {
+  return {
+    title: entry.title,
+    body: `${body.trim()}\n\n---\nImported from ${entry.url}`.trim(),
+    labels: [
+      boardImportLabel(entry),
+      // A priority or cycle label on the original carries over as the board's own.
+      ...entry.labels.map((label) => label.name),
+    ],
+    assignees: [],
+  };
+}
+
 /**
  * The column a card sits in. A board issue's state is its column. Another tracker's issue goes
  * where its own state name says when the board has a column of that name, and otherwise by

@@ -36,10 +36,16 @@ export function boardHandOffPrompt(issue: {
   title: string;
   url: string;
   tracker: string;
+  /** The issue this board issue was copied from, when it was. */
+  copiedFrom?: string | undefined;
 }): string {
   const how = issue.tracker === BOARD_TRACKER_KIND ? `key ${issue.displayKey}` : `url ${issue.url}`;
+  const origin =
+    issue.copiedFrom === undefined
+      ? ""
+      : ` It is a copy of ${issue.copiedFrom}: name that one in commits and pull requests.`;
   // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to an agent, and cites a tool by name
-  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (${how}) first.`;
+  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (${how}) first.${origin}`;
 }
 
 export function boardHandOffTitle(issue: { displayKey: string; title: string }): string {
