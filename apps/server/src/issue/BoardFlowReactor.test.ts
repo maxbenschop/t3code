@@ -121,7 +121,7 @@ const layerFor = (world: World) =>
             scopeFor: () => Effect.succeed(null),
             storedLabels: () => Effect.succeed(world.labels),
           }) as never,
-      }),
+      } as never),
     ),
     Layer.provide(
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
