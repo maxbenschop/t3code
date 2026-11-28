@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
+import { CheckIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -64,12 +64,7 @@ export function BoardProjectPicker({
         className="min-w-0 max-w-72"
       >
         {value === "" ? <LayersIcon aria-hidden /> : <FolderIcon aria-hidden />}
-        <span className="min-w-0 truncate">{chosen?.title ?? gt("All projects")}</span>
-        <ChevronDownIcon
-          aria-hidden
-          strokeWidth={1.75}
-          className="-me-0.5 size-3.5 shrink-0 text-muted-foreground opacity-70"
-        />
+        <span className="truncate">{chosen?.title ?? gt("All projects")}</span>
       </ComboboxTrigger>
       <ComboboxPopup align="start" className="w-80">
         <ComboboxSearchInput

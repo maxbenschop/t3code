@@ -107,7 +107,7 @@ export function BoardIssueDialog({
         if (!open) onClose();
       }}
     >
-      <DialogPopup className="sm:max-w-lg">
+      <DialogPopup className="max-w-lg">
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {

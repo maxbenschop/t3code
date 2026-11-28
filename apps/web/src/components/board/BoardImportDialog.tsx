@@ -117,7 +117,7 @@ export function BoardImportDialog({
         if (!open && !running) onClose();
       }}
     >
-      <DialogPopup className="sm:max-w-md">
+      <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
             <T>Import to the board</T>

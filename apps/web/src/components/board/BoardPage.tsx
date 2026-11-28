@@ -70,6 +70,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
@@ -423,7 +424,7 @@ export function BoardPage() {
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
         </WorkspacePageHeader>
-        <div className="flex flex-wrap items-center gap-2 px-5 pt-2 pb-4 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2 px-5 pt-6 pb-4 sm:px-6">
           {boardProjects.length > 1 ? (
             <BoardProjectPicker
               projects={boardProjects.map((project) => ({
@@ -546,9 +547,9 @@ export function BoardPage() {
           aria-label={opened.displayKey}
           className="absolute inset-y-0 end-0 z-20 flex w-[min(92vw,40rem)] flex-col border-s bg-background shadow-xl [-webkit-app-region:no-drag] [&_*]:[scrollbar-width:none]"
         >
-          <div className="flex h-10 shrink-0 items-center justify-end gap-1 px-2">
+          <div className="flex h-(--workspace-topbar-height) min-h-(--workspace-topbar-height) shrink-0 items-center justify-end gap-1 px-3">
             <Button
-              size="sm"
+              size="xs"
               variant="outline"
               onClick={() => {
                 setOpened(null);
@@ -558,14 +559,19 @@ export function BoardPage() {
               <BotIcon aria-hidden />
               <T>Hand to agent</T>
             </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt("Close", { $context: "button, closes the panel" })}
-              onClick={() => setOpened(null)}
-            >
-              <XIcon />
-            </Button>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt("Close", { $context: "button, closes the panel" })}
+                  onClick={() => setOpened(null)}
+                >
+                  <XIcon />
+                </Button>
+              }
+              label={gt("Close", { $context: "button, closes the panel" })}
+            />
           </div>
           <div className="min-h-0 flex-1">
             <IssueDetailPanel

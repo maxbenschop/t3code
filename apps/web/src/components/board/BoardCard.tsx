@@ -45,6 +45,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { issueTrackerPresentation } from "../issue/issuePresentation";
 import { boardCardId, isBoardEntry, type BoardLinkedThreads } from "./board.logic";
 
@@ -211,15 +212,19 @@ function BoardCardImpl({
         <BoardCardBody entry={entry} showProject={showProject} linkedThreads={linkedThreads} />
       </button>
       <div className="absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-card opacity-0 group-focus-within/board-card:opacity-100 group-hover/board-card:opacity-100 has-[[data-popup-open]]:opacity-100">
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          aria-label={gt("Hand {key} to an agent", { key: entry.displayKey })}
-          title={gt("Hand to agent")}
-          onClick={() => onStartThread(entry)}
-        >
-          <BotIcon />
-        </Button>
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Hand {key} to an agent", { key: entry.displayKey })}
+              onClick={() => onStartThread(entry)}
+            >
+              <BotIcon />
+            </Button>
+          }
+          label={gt("Hand to agent")}
+        />
         <Menu>
           <MenuTrigger
             aria-label={gt("Actions for {key}", { key: entry.displayKey })}
