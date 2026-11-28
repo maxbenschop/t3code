@@ -17,8 +17,11 @@ import {
   BOARD_TRACKER_HOST,
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
+  boardChangesComment,
+  boardFixPrompt,
   boardReviewPrompt,
   boardReviewTitle,
+  boardShipPrompt,
   withBoardField,
   type BoardPriority,
   type EnvironmentId,
@@ -29,6 +32,7 @@ import {
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   BotIcon,
+  CheckIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
   CircleIcon,
@@ -39,6 +43,7 @@ import {
   RefreshCwIcon,
   ScanSearchIcon,
   Settings2Icon,
+  Undo2Icon,
   SquareKanbanIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -117,6 +122,7 @@ import {
   useBoardPanelOpen,
 } from "./BoardIssuePanel";
 import { BoardProjectPicker } from "./BoardProjectPicker";
+import { BoardChangesDialog } from "./BoardChangesDialog";
 import { BoardImportDialog } from "./BoardImportDialog";
 import { BoardIssueDialog, type BoardIssueScope } from "./BoardIssueDialog";
 import {
@@ -141,6 +147,8 @@ const OPEN_LIMIT = 200;
 /** Finished work piles up for ever; the board keeps the most recently closed. */
 const CLOSED_LIMIT = 50;
 const ALL_PROJECTS = "";
+const DONE_COLUMN = BOARD_WORKFLOW.find((state) => state.name === "Done")!;
+const TODO_COLUMN = BOARD_WORKFLOW.find((state) => state.name === "Todo")!;
 const ALL_CYCLES = "";
 
 /** The open columns each get a mark of their own; closed ones keep the issue pages' marks. */
@@ -247,6 +255,7 @@ export function BoardPage() {
   const [composing, setComposing] = useState<string | null>(null);
   const panelOpen = useBoardPanelOpen();
   const [importing, setImporting] = useState(false);
+  const [rejecting, setRejecting] = useState<EnvironmentIssueEntry | null>(null);
   const [handingOff, setHandingOff] = useState<ReadonlySet<string>>(new Set());
   const [handOff] = useLocalStorage(
     BOARD_HAND_OFF_STORAGE_KEY,
@@ -257,8 +266,9 @@ export function BoardPage() {
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const createIssue = useAtomCommand(issueEnvironment.create, { reportFailure: false });
+  const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
   // Linear's key for a new issue; off while a dialog is up, where a letter is just a letter.
-  const canCompose = scopes.length > 0 && composing === null && !importing;
+  const canCompose = scopes.length > 0 && composing === null && !importing && rejecting === null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener for the board's own keys, which belong to no focused element
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -596,6 +606,67 @@ export function BoardPage() {
     refreshIssueLists(entry.environmentId);
   };
 
+  /** Sends a message to the thread that did the issue's work, behind anything it is doing. */
+  const tellWorker = async (entry: EnvironmentIssueEntry, text: string) => {
+    const worker = linkedTo(entry)?.lead;
+    if (worker === undefined) return null;
+    return startTurn({
+      environmentId: worker.environmentId,
+      input: {
+        threadId: worker.id,
+        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        runtimeMode: worker.runtimeMode,
+        interactionMode: worker.interactionMode,
+        dispatchMode: "queue",
+        createdAt: new Date().toISOString(),
+      },
+    });
+  };
+
+  /**
+   * A person accepts work in review. The agent that did it commits, merges and closes the
+   * issue; work no thread is known to have done is simply closed.
+   */
+  const approve = async (entry: EnvironmentIssueEntry) => {
+    const release = hold(boardCardId(entry));
+    if (release === null) return;
+    const told = await tellWorker(entry, boardShipPrompt(entry.displayKey));
+    release();
+    if (told === null) return move(entry, DONE_COLUMN);
+    if (told._tag === "Failure") {
+      report(m(msg("The approval could not be sent")), squashAtomCommandFailure(told));
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt("Approved {key}", { key: entry.displayKey }),
+      description: gt("Its agent is merging it, and marks it done when that is through."),
+    });
+  };
+
+  /** A person sends work in review back, with what is wrong as a comment on the issue. */
+  const requestChanges = async (entry: EnvironmentIssueEntry, note: string) => {
+    const commented = await comment({
+      environmentId: entry.environmentId,
+      input: { ...reference(entry), body: boardChangesComment(note) },
+    });
+    if (commented._tag === "Failure") {
+      report(m(msg("The changes could not be requested")), squashAtomCommandFailure(commented));
+      return;
+    }
+    await move(entry, TODO_COLUMN);
+    const told = await tellWorker(entry, boardFixPrompt(entry.displayKey));
+    if (told?._tag === "Failure") {
+      report(m(msg("The agent could not be told")), squashAtomCommandFailure(told));
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt("Changes requested on {key}", { key: entry.displayKey }),
+      ...(told === null ? {} : { description: gt("Its agent is fixing it.") }),
+    });
+  };
+
   /**
    * Starts a reviewer on the issue: a thread of its own, which has seen none of the work's
    * conversation and so judges only what is in the repository. It answers as a comment.
@@ -706,6 +777,8 @@ export function BoardPage() {
                 onCycle={(target, cycle) => void setField(target, "cycle", cycle)}
                 onStartThread={(target) => void startThread(target)}
                 onReview={(target) => void startReview(target)}
+                onApprove={(target) => void approve(target)}
+                onRequestChanges={setRejecting}
               />
             ))}
           </BoardColumnView>
@@ -857,18 +930,35 @@ export function BoardPage() {
           renderActions={(issue) => (
             <>
               {canBoardReview(issue) ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={handingOff.has(boardCardId(issue))}
-                  onClick={() => {
-                    if (closesPanel) closeBoardIssue(issue);
-                    void startReview(issue);
-                  }}
-                >
-                  <ScanSearchIcon aria-hidden />
-                  <T>Review with AI</T>
-                </Button>
+                <>
+                  <Button
+                    size="xs"
+                    disabled={handingOff.has(boardCardId(issue))}
+                    onClick={() => {
+                      if (closesPanel) closeBoardIssue(issue);
+                      void approve(issue);
+                    }}
+                  >
+                    <CheckIcon aria-hidden />
+                    <T context="button, accepts work that is in review">Approve</T>
+                  </Button>
+                  <Button size="xs" variant="outline" onClick={() => setRejecting(issue)}>
+                    <Undo2Icon aria-hidden />
+                    <T>Request changes</T>
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={handingOff.has(boardCardId(issue))}
+                    onClick={() => {
+                      if (closesPanel) closeBoardIssue(issue);
+                      void startReview(issue);
+                    }}
+                  >
+                    <ScanSearchIcon aria-hidden />
+                    <T>Review with AI</T>
+                  </Button>
+                </>
               ) : null}
               <Button
                 size="xs"
@@ -894,6 +984,18 @@ export function BoardPage() {
           state={composing}
           cycle={search.cycle ?? null}
           onClose={() => setComposing(null)}
+        />
+      )}
+
+      {rejecting === null ? null : (
+        <BoardChangesDialog
+          issueKey={rejecting.displayKey}
+          hasAgent={linkedTo(rejecting) !== undefined}
+          onSubmit={(note) => {
+            if (closesPanel) closeBoardIssue(rejecting);
+            void requestChanges(rejecting, note);
+          }}
+          onClose={() => setRejecting(null)}
         />
       )}
 

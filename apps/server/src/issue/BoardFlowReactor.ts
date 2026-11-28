@@ -5,6 +5,7 @@
 import {
   BOARD_AUTOPILOT_MAX_ROUNDS,
   BOARD_REVIEW_MESSAGE_PREFIX,
+  BOARD_SHIP_MESSAGE_PREFIX,
   BOARD_TRACKER_KIND,
   boardAutopilotOf,
   boardFixPrompt,
@@ -225,11 +226,14 @@ const make = Effect.gen(function* () {
       messageIds: [messageId],
     });
     const text = messages.map((message) => message.text).join("\n");
-    if (text.startsWith(BOARD_REVIEW_MESSAGE_PREFIX)) return;
+    if (text.startsWith(BOARD_REVIEW_MESSAGE_PREFIX)) return "other" as const;
+    const kind = text.startsWith(BOARD_SHIP_MESSAGE_PREFIX)
+      ? ("ship" as const)
+      : ("other" as const);
     const keys = boardKeysIn(text);
-    if (keys.length === 0) return;
+    if (keys.length === 0) return kind;
     const scope = yield* issues.projectScope(thread.projectId);
-    if (scope.tracker !== BOARD_TRACKER_KIND) return;
+    if (scope.tracker !== BOARD_TRACKER_KIND) return kind;
     const own = keys
       .filter((key) => key.startsWith(`${scope.scope.toUpperCase()}-`))
       .slice(0, MAX_LINKED_PER_MESSAGE);
@@ -247,17 +251,22 @@ const make = Effect.gen(function* () {
         source: "agent",
       });
     }
+    return kind;
   });
 
   // Threads whose run is under way. A run reports itself running many times over; only the first
   // moves anything, so a card somebody drags back mid-run stays where they put it.
   const working = new Set<ThreadId>();
+  /** Threads whose run under way ships work a person approved. */
+  const shipping = new Set<ThreadId>();
 
   const handle: BoardFlowReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "run.created") {
         const thread = yield* projections.findThread(event.threadId);
-        if (thread !== null) yield* linkNamed(thread, event.payload.userMessageId);
+        if (thread === null) return;
+        const kind = yield* linkNamed(thread, event.payload.userMessageId);
+        if (kind === "ship") shipping.add(event.threadId);
         return;
       }
       if (event.type === "run.updated") {
@@ -265,12 +274,15 @@ const make = Effect.gen(function* () {
         if (status === "running") {
           if (working.has(event.threadId)) return;
           working.add(event.threadId);
+          if (shipping.has(event.threadId)) return;
           const thread = yield* projections.findThread(event.threadId);
           if (thread !== null) yield* advance(thread, "working");
           return;
         }
         if (!isOver(status)) return;
         working.delete(event.threadId);
+        // Shipping approved work closes the issue itself; its run is not a round of work.
+        if (shipping.delete(event.threadId)) return;
         if (status !== "completed") return;
         const thread = yield* projections.findThread(event.threadId);
         if (thread === null) return;

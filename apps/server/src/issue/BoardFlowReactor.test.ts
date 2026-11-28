@@ -374,4 +374,19 @@ describe("BoardFlowReactor", () => {
       assert.deepStrictEqual(world.sent, []);
     });
   });
+
+  it.effect("leaves an approved issue in review while its agent ships it", () => {
+    const world = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+    world.labels = ["autopilot:done"];
+    world.message = "Approved: ship WEB-1. A person reviewed this work and approved it.";
+    return Effect.gen(function* () {
+      yield* play(world, [
+        run("run.created", "queued"),
+        run("run.updated", "running"),
+        run("run.updated", "completed"),
+      ]);
+      assert.strictEqual(world.states.get("WEB-1"), "In Review");
+      assert.deepStrictEqual(world.launched, []);
+    });
+  });
 });

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import {
   ArrowRightIcon,
+  CheckIcon,
   BotIcon,
   CircleAlertIcon,
   EllipsisIcon,
@@ -24,6 +25,7 @@ import {
   SignalHighIcon,
   SignalLowIcon,
   SignalMediumIcon,
+  Undo2Icon,
   type LucideIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -208,6 +210,8 @@ function BoardCardImpl({
   onCycle,
   onStartThread,
   onReview,
+  onApprove,
+  onRequestChanges,
   onOpenThread,
   onMove,
 }: {
@@ -222,6 +226,8 @@ function BoardCardImpl({
   onCycle: (entry: EnvironmentIssueEntry, cycle: string | null) => void;
   onStartThread: (entry: EnvironmentIssueEntry) => void;
   onReview: (entry: EnvironmentIssueEntry) => void;
+  onApprove: (entry: EnvironmentIssueEntry) => void;
+  onRequestChanges: (entry: EnvironmentIssueEntry) => void;
   onOpenThread: (entry: EnvironmentIssueEntry) => void;
   onMove: (entry: EnvironmentIssueEntry, column: IssueState) => void;
 }) {
@@ -308,10 +314,21 @@ function BoardCardImpl({
               <T>Hand to agent</T>
             </MenuItem>
             {canBoardReview(entry) ? (
-              <MenuItem onClick={() => onReview(entry)}>
-                <ScanSearchIcon />
-                <T>Review with AI</T>
-              </MenuItem>
+              <>
+                <MenuItem onClick={() => onReview(entry)}>
+                  <ScanSearchIcon />
+                  <T>Review with AI</T>
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem onClick={() => onApprove(entry)}>
+                  <CheckIcon />
+                  <T context="menu item, accepts work that is in review">Approve</T>
+                </MenuItem>
+                <MenuItem onClick={() => onRequestChanges(entry)}>
+                  <Undo2Icon />
+                  <T>Request changes…</T>
+                </MenuItem>
+              </>
             ) : null}
             {linkedThreads === undefined ? null : (
               <MenuItem onClick={() => onOpenThread(entry)}>
