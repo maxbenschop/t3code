@@ -37,7 +37,11 @@ vp env exec -- node scripts/build-desktop-artifact.ts \
 ZIP_NAME="T3-Code-$VERSION-$ARCH.zip"
 mkdir "$OUT/app"
 ditto -x -k "$OUT/raw/$ZIP_NAME" "$OUT/app"
-APP="$(find "$OUT/app" -maxdepth 1 -name '*.app' | head -1)"
+BUILT="$(find "$OUT/app" -maxdepth 1 -name '*.app' | head -1)"
+APP="$OUT/app/$T3_BOARD_APP_NAME.app"
+[ "$BUILT" = "$APP" ] || mv "$BUILT" "$APP"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName $T3_BOARD_APP_NAME" \
+  -c "Set :CFBundleDisplayName $T3_BOARD_APP_NAME" "$APP/Contents/Info.plist"
 
 board_log "Signing as $IDENTITY"
 codesign --force --deep --timestamp=none --sign "$IDENTITY" "$APP"
