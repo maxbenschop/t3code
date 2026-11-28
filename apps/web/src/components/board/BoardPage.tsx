@@ -227,6 +227,7 @@ export function BoardPage() {
     BoardHandOffSettings,
   );
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const isOpened = opened !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener held while the issue panel is open, which takes no focus of its own
   useEffect(() => {
@@ -376,12 +377,13 @@ export function BoardPage() {
     if (handingOff.has(cardId)) return;
     setHandingOff((current) => new Set(current).add(cardId));
     const createdAt = new Date().toISOString();
+    const threadId = newThreadId();
     const title = boardHandOffTitle(entry);
     const runtimeMode = projectSettings.settings.defaultRuntimeMode;
     const result = await startTurn({
       environmentId: entry.environmentId,
       input: {
-        threadId: newThreadId(),
+        threadId,
         message: {
           messageId: newMessageId(),
           role: "user",
@@ -415,6 +417,19 @@ export function BoardPage() {
       report(m(msg("The issue could not be handed to an agent")), squashAtomCommandFailure(result));
       return;
     }
+    // Linked from here, where the issue is known exactly: the card shows the agent at once, and
+    // an issue from another tracker has no key the server could find it by.
+    void linkIssue({
+      environmentId: entry.environmentId,
+      input: {
+        threadId,
+        ...reference(entry),
+        url: entry.url,
+        displayKey: entry.displayKey,
+        title: entry.title,
+        source: "manual",
+      },
+    });
     toastManager.add({
       type: "success",
       title: gt("Handed {key} to an agent", { key: entry.displayKey }),

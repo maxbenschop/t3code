@@ -93,6 +93,10 @@ describe("IssueService with a board", () => {
       const service = yield* IssueService.IssueService;
       const scope = yield* service.projectScope(PROJECT);
       expect(scope).toMatchObject({ tracker: BOARD_TRACKER_KIND, host: "board", scope: "WEB" });
+      // A bare number is the git host's way of naming an issue, never the board's.
+      expect(yield* service.projectScope(PROJECT, { key: "#4" })).toMatchObject({
+        tracker: "github",
+      });
 
       const created = yield* service.create({
         ...scope,

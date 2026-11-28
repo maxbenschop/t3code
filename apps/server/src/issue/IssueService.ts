@@ -834,6 +834,10 @@ const make = Effect.gen(function* () {
     const own =
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
+          // A key that is not the board's own, such as #4, belongs to the tracker behind it.
+          (prefix === undefined
+            ? undefined
+            : supported.find((candidate) => candidate.tracker !== BOARD_TRACKER_KIND)) ??
           supported[0])
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined) {

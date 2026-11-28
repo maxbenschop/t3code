@@ -53,10 +53,26 @@ describe("boardHandOffModelSelection", () => {
 });
 
 describe("the hand-off message", () => {
-  it("names the issue key, which is what links the thread to it", () => {
-    const issue = { displayKey: "WEB-12", title: "Fix the header" };
-    expect(boardHandOffPrompt(issue)).toContain("WEB-12");
+  it("names a board issue by its key, which is what links the thread to it", () => {
+    const issue = {
+      displayKey: "WEB-12",
+      title: "Fix the header",
+      url: "t3code://board/WEB/12",
+      tracker: "board",
+    };
+    expect(boardHandOffPrompt(issue)).toContain("read_issue (key WEB-12)");
     expect(boardHandOffTitle(issue)).toBe("WEB-12: Fix the header");
     expect(boardHandOffTitle({ displayKey: "WEB-1", title: "x".repeat(400) }).length).toBe(120);
+  });
+
+  it("names another tracker's issue by its address, which a bare number does not place", () => {
+    expect(
+      boardHandOffPrompt({
+        displayKey: "#4",
+        title: "Recheck",
+        url: "https://github.com/o/r/issues/4",
+        tracker: "github",
+      }),
+    ).toContain("read_issue (url https://github.com/o/r/issues/4)");
   });
 });

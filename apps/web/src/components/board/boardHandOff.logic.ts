@@ -1,4 +1,9 @@
-import { ProviderDriverKind, type ModelSelection, type ServerProvider } from "@t3tools/contracts";
+import {
+  BOARD_TRACKER_KIND,
+  ProviderDriverKind,
+  type ModelSelection,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { deriveProviderInstanceEntries } from "../../providerInstances";
@@ -22,10 +27,19 @@ export const BOARD_HAND_OFF_OPUS_MODEL = "claude-opus-5-5";
 
 const TITLE_LIMIT = 120;
 
-/** Naming the key is what links the issue to the thread; the server moves the card from there. */
-export function boardHandOffPrompt(issue: { displayKey: string; title: string }): string {
+/**
+ * What the agent is told. A board issue goes by its key, which also links it to the thread on
+ * the server; another tracker's issue goes by its address, which names the tracker as well.
+ */
+export function boardHandOffPrompt(issue: {
+  displayKey: string;
+  title: string;
+  url: string;
+  tracker: string;
+}): string {
+  const how = issue.tracker === BOARD_TRACKER_KIND ? `key ${issue.displayKey}` : `url ${issue.url}`;
   // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to an agent, and cites a tool by name
-  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (key ${issue.displayKey}) first.`;
+  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (${how}) first.`;
 }
 
 export function boardHandOffTitle(issue: { displayKey: string; title: string }): string {
