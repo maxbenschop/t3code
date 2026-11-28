@@ -1,0 +1,62 @@
+# The board fork
+
+This checkout is upstream T3 Code plus one feature: a built-in issue board for every project. It
+is a personal build. It is not published anywhere, because T3 Code's name and branding are not
+ours to distribute (see [TRADEMARK.md](../TRADEMARK.md)).
+
+## What the fork adds
+
+- **A board tracker** on the server ([BoardIssueTracker.ts](../apps/server/src/issue/BoardIssueTracker.ts),
+  [BoardIssueStore.ts](../apps/server/src/issue/BoardIssueStore.ts)). It implements the same
+  tracker port as GitHub and Linear, so the Issues page, thread links and the agent issue tools
+  work on it unchanged. Its data lives in `board.sqlite` beside the server database, never in
+  it: upstream owns the numbered migrations, and a table added there would collide with theirs.
+- **A Board page** in the web app ([components/board](../apps/web/src/components/board)), reached
+  from the sidebar footer.
+- **Shared constants** in [contracts/board.ts](../packages/contracts/src/board.ts). Priority and
+  cycle are labels (`priority:high`, `cycle:Sprint 4`), so they need no change to the issue
+  contract.
+
+## Staying mergeable
+
+Upstream lands hundreds of commits a week, so the fork touches as few upstream lines as it can.
+New code goes in new files. The edits to upstream files are a handful of inserted lines:
+
+| File                                                  | What is added                    |
+| ----------------------------------------------------- | -------------------------------- |
+| `apps/server/src/issue/IssueTrackerRegistry.ts`       | registers the board tracker      |
+| `apps/server/src/issue/IssueService.ts`               | binds every project to its board |
+| `apps/web/src/components/sidebar/SidebarChrome.tsx`   | one `<BoardSidebarItem />`       |
+| `apps/web/src/components/sidebar/mainAppLocation.ts`  | `/board` is a utility page       |
+| `apps/web/src/components/issue/issuePresentation.tsx` | the board's name and icon        |
+| `packages/contracts/src/index.ts`                     | exports `board.ts`               |
+
+Keep it that way. Before changing an upstream file, look for a way to do it from a file of the
+fork's own. Never add a migration to `apps/server/src/persistence/Migrations`, never add an RPC
+method, and never commit `apps/web/src/i18n/translations`: the build regenerates those catalogs.
+
+## Updates
+
+The installed app is built with a local update feed (`http://localhost:47613`), served from
+`~/.t3-board/feed` by a launch agent. `fork/sync.sh` runs daily from a second launch agent:
+
+1. fetches upstream and finds the newest stable tag;
+2. merges it into the `board` branch;
+3. type-checks and runs the board's tests;
+4. builds, signs and publishes the app to the feed.
+
+The app's own **Update** button then offers the new version. If any step fails, the branch and
+the feed are put back as they were, the installed app keeps working on the last good build, and
+`~/.t3-board/status` says what happened.
+
+| Status       | Meaning                                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `up to date` | Nothing newer upstream.                                                                                                        |
+| `published`  | A new build is in the feed.                                                                                                    |
+| `conflict`   | Upstream changed lines the board also changes. Merge the tag by hand, then run `fork/sync.sh`.                                 |
+| `failed`     | The merge was clean but the board no longer type-checks, passes its tests, or builds. `~/.t3-board/verify.log` has the output. |
+| `blocked`    | The checkout was not clean or not on the `board` branch.                                                                       |
+
+Run `fork/sync.sh` by hand at any time; `fork/sync.sh --force` rebuilds the current version.
+Every build must be signed with the same Developer ID certificate, because an update only
+installs over a build that carries the same identity.

@@ -1,0 +1,170 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+
+const state = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  command: vi.fn(),
+  refreshed: vi.fn(),
+}));
+
+const issue = (number: number, stateName: string, title: string, labels: string[] = []) => ({
+  projectId: "project-1",
+  projectTitle: "Web",
+  tracker: "board",
+  host: "board",
+  scope: "WEB",
+  key: `WEB-${number}`,
+  displayKey: `WEB-${number}`,
+  title,
+  url: `t3code://board/WEB/${number}`,
+  author: { login: "max", name: null, avatarUrl: null },
+  state: {
+    category: stateName === "Done" ? "closed" : "open",
+    name: stateName,
+    ...(stateName === "Done" ? { closeReason: "completed" } : {}),
+  },
+  createdAt: "2026-11-01T00:00:00.000Z",
+  updatedAt: "2026-11-01T00:00:00.000Z",
+  closedAt: null,
+  assignees: number === 2 ? [{ login: "max", name: null, avatarUrl: null }] : [],
+  labels: labels.map((name) => ({ name, color: name === "bug" ? "e5484d" : null })),
+  commentCount: number === 2 ? 3 : 0,
+});
+
+const answer = {
+  viewers: {},
+  trackers: [
+    {
+      tracker: "board",
+      host: "board",
+      projectCount: 1,
+      capabilities: null,
+      configured: true,
+      detail: null,
+    },
+  ],
+  entries: [
+    issue(1, "Backlog", "Dark mode for the settings page"),
+    issue(2, "Todo", "Login fails after the session expires", [
+      "bug",
+      "priority:urgent",
+      "cycle:Sprint 4",
+    ]),
+    issue(3, "Todo", "Write the onboarding guide", ["priority:low"]),
+    issue(4, "In Progress", "Move billing to the new API", [
+      "feature",
+      "priority:high",
+      "cycle:Sprint 4",
+    ]),
+    issue(5, "In Review", "Cache project list between visits", ["improvement"]),
+    issue(6, "Done", "Fix flaky upload test", ["bug"]),
+  ],
+  errors: [],
+  nextCursors: {},
+  scopes: [{ projectId: "project-1", tracker: "board", host: "board", scope: "WEB" }],
+};
+
+vi.mock(import("@tanstack/react-router"), async (original) => ({
+  ...(await original()),
+  useNavigate: (() => state.navigate) as never,
+  useSearch: (() => ({})) as never,
+}));
+vi.mock(import("~/state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironments: (() => ({
+    environments: [
+      {
+        environmentId: "env-1",
+        label: "Local",
+        serverConfig: { environment: { capabilities: { issues: true } } },
+      },
+    ],
+  })) as never,
+  useIssuesSupported: () => true,
+}));
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  useProjects: (() => [{ environmentId: "env-1", id: "project-1", title: "Web" }]) as never,
+  useThreadShells: (() => [
+    {
+      environmentId: "env-1",
+      issues: [{ tracker: "board", host: "board", scope: "WEB", key: "WEB-4" }],
+    },
+  ]) as never,
+}));
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => state.command) as never,
+}));
+vi.mock(import("~/state/issues"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...actual,
+    issueEnvironment: {
+      ...actual.issueEnvironment,
+      setState: { ...actual.issueEnvironment.setState, permissionAtom: () => allowed },
+    } as never,
+    refreshIssueLists: state.refreshed,
+    useIssueList: ((targets: ReadonlyArray<{ input: { state: string } }>) => ({
+      answers:
+        targets[0]?.input.state === "open"
+          ? [
+              [
+                "env-1",
+                { ...answer, entries: answer.entries.filter((e) => e.state.category === "open") },
+              ],
+            ]
+          : [
+              [
+                "env-1",
+                { ...answer, entries: answer.entries.filter((e) => e.state.category === "closed") },
+              ],
+            ],
+      isPending: false,
+      error: null,
+      refresh: () => {},
+      reload: () => {},
+      retry: () => {},
+    })) as never,
+  };
+});
+
+import { BoardPage } from "./BoardPage";
+
+describe("BoardPage", () => {
+  it("files an issue into the column its add button belongs to", async () => {
+    state.command.mockReset();
+    state.command.mockResolvedValue({ _tag: "Success", value: { key: "WEB-7" } });
+    await using screen = await render(<BoardPage />);
+    await expect.element(screen.getByText("Login fails after the session expires")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "New issue in In Progress" }));
+    await userEvent.type(page.getByLabelText("Title"), "Ship the board{Enter}");
+
+    await vi.waitFor(() => expect(state.refreshed).toHaveBeenCalledWith("env-1"));
+    expect(state.command.mock.calls.map(([call]) => call.input)).toEqual([
+      {
+        projectId: "project-1",
+        tracker: "board",
+        host: "board",
+        scope: "WEB",
+        title: "Ship the board",
+        body: "",
+        labels: [],
+        assignees: [],
+      },
+      {
+        projectId: "project-1",
+        tracker: "board",
+        host: "board",
+        scope: "WEB",
+        key: "WEB-7",
+        state: "In Progress",
+      },
+    ]);
+  });
+});

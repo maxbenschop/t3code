@@ -8,6 +8,7 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
+import { boardTrackerPresentation } from "../board/boardPresentation";
 
 export const IssueGlyph = { issue: CircleDotIcon } as const;
 
@@ -18,6 +19,8 @@ const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: 
 
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */
 export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
+  const board = boardTrackerPresentation(tracker);
+  if (board !== undefined) return board;
   if (sourceControlClients.find(tracker) !== undefined) {
     return getSourceControlPresentationForKind(tracker);
   }

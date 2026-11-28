@@ -10,6 +10,8 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
+import * as BoardIssueStore from "./BoardIssueStore.ts";
+import * as BoardIssueTracker from "./BoardIssueTracker.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
 
 export class IssueTrackerRegistry extends Context.Service<
@@ -41,9 +43,15 @@ const STANDALONE_TRACKERS = [LinearDriver.make];
 const make = Effect.gen(function* () {
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const standalone = yield* Effect.all(STANDALONE_TRACKERS);
-  return fromTrackers([...drivers.flatMap(({ instance }) => instance.issues ?? []), ...standalone]);
+  const board = yield* BoardIssueTracker.make;
+  return fromTrackers([
+    ...drivers.flatMap(({ instance }) => instance.issues ?? []),
+    ...standalone,
+    board,
+  ]);
 });
 
 export const layer = Layer.effect(IssueTrackerRegistry, make).pipe(
   Layer.provide(Layer.merge(BuiltInDrivers.layer, IssueTrackerHostLive.layer)),
+  Layer.provide(BoardIssueStore.layer),
 );

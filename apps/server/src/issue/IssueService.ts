@@ -11,6 +11,8 @@ import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import {
+  BOARD_TRACKER_HOST,
+  BOARD_TRACKER_KIND,
   IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
@@ -58,6 +60,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { isBoardIssueTracker } from "./BoardIssueTracker.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -264,9 +267,29 @@ const make = Effect.gen(function* () {
     }));
   };
 
+  /** The project's own board leads: it is where an agent files an issue nobody placed. */
+  const boardTracker = registry.get(BOARD_TRACKER_KIND);
+  const resolveBoardBindings = (
+    project: OrchestrationProjectShell,
+  ): Effect.Effect<ReadonlyArray<ProjectTrackerBinding>> =>
+    isBoardIssueTracker(boardTracker)
+      ? Effect.map(boardTracker.scopeFor(project), (scope) =>
+          scope === null
+            ? []
+            : [
+                {
+                  tracker: BOARD_TRACKER_KIND,
+                  host: BOARD_TRACKER_HOST,
+                  scope,
+                  accountId: null,
+                },
+              ],
+        )
+      : Effect.succeed([]);
+
   /**
-   * Where a project's issues live: its bound standalone tracker, its git host's, or both. The
-   * tracker bound in Settings leads, as the one the user chose for the project.
+   * Where a project's issues live: its board, its bound standalone tracker, its git host's. Of
+   * the outside trackers, the one bound in Settings leads, as the one the user chose.
    */
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
@@ -276,9 +299,13 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(project.repositoryIdentity)
       : repositoryIdentities.resolve(project.workspaceRoot)
     ).pipe(
-      Effect.map((repositoryIdentity) => {
+      Effect.flatMap((repositoryIdentity) => {
         const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
-        return [...resolveStandaloneBindings(binding), ...gitHost];
+        return Effect.map(resolveBoardBindings(project), (board) => [
+          ...board,
+          ...resolveStandaloneBindings(binding),
+          ...gitHost,
+        ]);
       }),
     );
 
