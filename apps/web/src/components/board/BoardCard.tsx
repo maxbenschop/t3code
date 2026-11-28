@@ -8,6 +8,7 @@ import {
   type BoardPriority,
 } from "@t3tools/contracts";
 import {
+  BotIcon,
   CircleAlertIcon,
   EllipsisIcon,
   MessageSquareIcon,
@@ -209,7 +210,16 @@ function BoardCardImpl({
       >
         <BoardCardBody entry={entry} showProject={showProject} linkedThreads={linkedThreads} />
       </button>
-      <div className="absolute end-1.5 top-1.5 opacity-0 group-focus-within/board-card:opacity-100 group-hover/board-card:opacity-100 has-[[data-popup-open]]:opacity-100">
+      <div className="absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-card opacity-0 group-focus-within/board-card:opacity-100 group-hover/board-card:opacity-100 has-[[data-popup-open]]:opacity-100">
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={gt("Hand {key} to an agent", { key: entry.displayKey })}
+          title={gt("Hand to agent")}
+          onClick={() => onStartThread(entry)}
+        >
+          <BotIcon />
+        </Button>
         <Menu>
           <MenuTrigger
             aria-label={gt("Actions for {key}", { key: entry.displayKey })}
@@ -219,8 +229,8 @@ function BoardCardImpl({
           </MenuTrigger>
           <MenuPopup align="end">
             <MenuItem onClick={() => onStartThread(entry)}>
-              <MessagesSquareIcon />
-              <T>Start a thread</T>
+              <BotIcon />
+              <T>Hand to agent</T>
             </MenuItem>
             {canWrite && isBoardEntry(entry) ? (
               <>

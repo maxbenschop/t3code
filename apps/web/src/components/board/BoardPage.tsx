@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
+  BotIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
   CircleIcon,
@@ -87,6 +88,7 @@ import { issueEnvironment, refreshIssueLists, useIssueList } from "~/state/issue
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { BoardCard, BoardCardPreview } from "./BoardCard";
+import { boardViewToRemember, rememberBoardView } from "./boardMemory";
 import { BoardImportDialog } from "./BoardImportDialog";
 import { BoardIssueDialog, type BoardIssueScope } from "./BoardIssueDialog";
 import {
@@ -213,18 +215,9 @@ export function BoardPage() {
 
   const updateSearch = (patch: Partial<BoardSearch>) => {
     const merged = { ...search, ...patch };
+    rememberBoardView(merged);
     void navigate({
-      search: {
-        ...(merged.boardEnvironmentId && merged.boardProjectId
-          ? {
-              boardEnvironmentId: merged.boardEnvironmentId,
-              boardProjectId: merged.boardProjectId,
-            }
-          : {}),
-        ...(merged.q ? { q: merged.q } : {}),
-        ...(merged.cycle ? { cycle: merged.cycle } : {}),
-        ...(merged.boardOnly ? { boardOnly: true as const } : {}),
-      },
+      search: { ...boardViewToRemember(merged), ...(merged.q ? { q: merged.q } : {}) },
     });
   };
 
@@ -565,7 +558,19 @@ export function BoardPage() {
             // The panel is built for the page background and for a tab bar above it, so the
             // sheet supplies both: its sticky section headers would otherwise show as bands.
             <div className="flex min-h-0 flex-1 flex-col bg-background [&_*]:[scrollbar-width:none]">
-              <div className="flex h-10 shrink-0 items-center justify-end px-2">
+              <div className="flex h-10 shrink-0 items-center justify-end gap-1 px-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const entry = opened;
+                    setOpened(null);
+                    startThread(entry);
+                  }}
+                >
+                  <BotIcon aria-hidden />
+                  <T>Hand to agent</T>
+                </Button>
                 <Button
                   size="icon-sm"
                   variant="ghost"

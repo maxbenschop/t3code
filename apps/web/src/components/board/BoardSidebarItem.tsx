@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 
 import { useIssuesSupported } from "../../state/environments";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { recallBoardView } from "./boardMemory";
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "../ui/sidebar";
 
 /**
@@ -26,7 +27,7 @@ export function BoardSidebarItem() {
             size="icon"
             onClick={() => {
               if (isMobile) setOpenMobile(false);
-              void navigate({ to: "/board" });
+              void navigate({ to: "/board", search: recallBoardView() });
             }}
           >
             <SquareKanbanIcon />
