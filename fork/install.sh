@@ -20,7 +20,8 @@ NEW="$(find "$STAGE" -maxdepth 1 -name '*.app' | head -1)"
 codesign --verify --deep --strict "$NEW"
 
 # A fixed-string match: the app's name has parentheses, which pgrep would read as a pattern.
-running() { ps -axo comm= | grep -qF "$TARGET/Contents/MacOS/"; }
+# grep reads all of ps: with pipefail, -q would close the pipe early and fail the check.
+running() { ps -axo comm= | grep -F "$TARGET/Contents/MacOS/" >/dev/null; }
 if running; then
   board_log "Waiting for $(basename "$TARGET" .app) to quit…"
   while running; do /bin/sleep 1; done
