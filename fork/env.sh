@@ -11,7 +11,7 @@ T3_BOARD_FEED_PORT="${T3_BOARD_FEED_PORT:-47613}"
 # The branch that carries the board on top of upstream.
 T3_BOARD_BRANCH="${T3_BOARD_BRANCH:-board}"
 T3_BOARD_UPSTREAM="${T3_BOARD_UPSTREAM:-upstream}"
-# What Finder, the Dock and the menu bar call this build, to tell it from the official app.
+# What Finder and the Dock call this build, to tell it from the official app.
 # The app's internal name is left alone: settings and keychain entries are stored under it.
 T3_BOARD_APP_NAME="${T3_BOARD_APP_NAME:-T3 Code (Board)}"
 

@@ -40,12 +40,20 @@ ditto -x -k "$OUT/raw/$ZIP_NAME" "$OUT/app"
 BUILT="$(find "$OUT/app" -maxdepth 1 -name '*.app' | head -1)"
 APP="$OUT/app/$T3_BOARD_APP_NAME.app"
 [ "$BUILT" = "$APP" ] || mv "$BUILT" "$APP"
-/usr/libexec/PlistBuddy -c "Set :CFBundleName $T3_BOARD_APP_NAME" \
-  -c "Set :CFBundleDisplayName $T3_BOARD_APP_NAME" "$APP/Contents/Info.plist"
+# Only the display name: Electron finds its helper apps by CFBundleName and dies without them.
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $T3_BOARD_APP_NAME" "$APP/Contents/Info.plist"
 
 board_log "Signing as $IDENTITY"
 codesign --force --deep --timestamp=none --sign "$IDENTITY" "$APP"
 codesign --verify --deep --strict "$APP"
+
+# A build that cannot start must never reach the feed. Electron reports a broken bundle on
+# stderr within a moment of launch, before it opens a window or touches any data.
+EXECUTABLE="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+if "$EXECUTABLE" --version 2>&1 | grep -q "FATAL"; then
+  board_log "The signed app fails to start; not publishing."
+  exit 1
+fi
 
 # An update installs only when it meets the running app's own signing requirement. Check the
 # build against the installed app now, rather than find out from a failed update.
