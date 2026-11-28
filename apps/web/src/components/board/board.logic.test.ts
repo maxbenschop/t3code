@@ -8,6 +8,7 @@ import {
   boardColumns,
   boardCycles,
   boardEntries,
+  boardActivitySignature,
   boardLinkedThreads,
   boardVisibleColumns,
   boardImportCandidates,
@@ -202,6 +203,21 @@ describe("board", () => {
     );
     expect(boardVisibleColumns(canceled, false).map((column) => column.state.name)).toContain(
       "Canceled",
+    );
+  });
+
+  it("changes its activity signature only when a thread starts or stops working", () => {
+    const threads = [
+      { id: "b", working: true },
+      { id: "a", working: true },
+      { id: "c", working: false },
+    ];
+    const signature = (list: typeof threads) =>
+      boardActivitySignature(list, (thread) => thread.working);
+    expect(signature(threads)).toBe("a b");
+    expect(signature(threads.toReversed())).toBe("a b");
+    expect(signature(threads.map((thread) => ({ ...thread, working: thread.id !== "b" })))).toBe(
+      "a c",
     );
   });
 });

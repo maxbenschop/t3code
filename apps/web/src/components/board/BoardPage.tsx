@@ -134,6 +134,7 @@ import {
   boardImportCandidates,
   boardCopyFields,
   canBoardReview,
+  boardActivitySignature,
   boardLinkedThreads,
   boardVisibleColumns,
   boardLinkKey,
@@ -147,6 +148,7 @@ const OPEN_LIMIT = 200;
 /** Finished work piles up for ever; the board keeps the most recently closed. */
 const CLOSED_LIMIT = 50;
 const ALL_PROJECTS = "";
+const BOARD_REREAD_DELAYS_MS = [800, 4000] as const;
 const DONE_COLUMN = BOARD_WORKFLOW.find((state) => state.name === "Done")!;
 const TODO_COLUMN = BOARD_WORKFLOW.find((state) => state.name === "Todo")!;
 const ALL_CYCLES = "";
@@ -267,6 +269,26 @@ export function BoardPage() {
   const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const createIssue = useAtomCommand(issueEnvironment.create, { reportFailure: false });
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
+  // The server moves cards as agents start, stop and review, and says nothing to this page when
+  // it does. Those moves follow a thread starting or stopping, which this page does hear of.
+  const agentActivity =
+    threads.length === 0 ? null : boardActivitySignature(threads, isThreadWorking);
+  const liveEnvironments = capableEnvironments.map((environment) => environment.environmentId);
+  const liveEnvironmentsKey = liveEnvironments.join("\u0000");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- timers that reread the issue lists a moment after agent activity changes, once the server has placed the cards
+  useEffect(() => {
+    // Nothing to follow before any agent has run; the page's own first read covers that.
+    if (agentActivity === null) return;
+    const reread = () => {
+      for (const environmentId of liveEnvironmentsKey.split("\u0000")) {
+        if (environmentId !== "") refreshIssueLists(environmentId as EnvironmentId);
+      }
+    };
+    // Twice: the first catches the move itself, the second what it set off, such as a reviewer.
+    const timers = BOARD_REREAD_DELAYS_MS.map((delay) => window.setTimeout(reread, delay));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [agentActivity, liveEnvironmentsKey]);
+
   // Linear's key for a new issue; off while a dialog is up, where a letter is just a letter.
   const canCompose = scopes.length > 0 && composing === null && !importing && rejecting === null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener for the board's own keys, which belong to no focused element

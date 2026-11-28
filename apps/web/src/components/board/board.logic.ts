@@ -240,6 +240,21 @@ export function boardLinkedThreads<
   return linked;
 }
 
+/**
+ * Names which threads are working, so a change in it marks an agent starting or stopping. Every
+ * thread counts, not only linked ones: a reviewer is linked to nothing and still moves a card.
+ */
+export function boardActivitySignature<Thread extends { readonly id: string }>(
+  threads: ReadonlyArray<Thread>,
+  isWorking: (thread: Thread) => boolean,
+): string {
+  return threads
+    .filter(isWorking)
+    .map((thread) => thread.id)
+    .toSorted()
+    .join(" ");
+}
+
 /** The columns to draw: an empty Canceled column shows only as somewhere to drop a card. */
 export function boardVisibleColumns(
   columns: ReadonlyArray<BoardColumn>,
