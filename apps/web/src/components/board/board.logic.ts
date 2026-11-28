@@ -1,10 +1,12 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import {
+  BOARD_DEFAULT_STATE,
   BOARD_PRIORITIES,
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
   boardCycleOf,
+  boardImportLabel,
   boardPriorityOf,
   threadIssueKeyOf,
   type EnvironmentId,
@@ -31,21 +33,90 @@ export function boardCardId(entry: EnvironmentIssueEntry): string {
   return `${entry.environmentId}\u0000${issueEntryKey(entry)}`;
 }
 
-/** Every board issue the environments answered with, open and closed listings laid together. */
+/**
+ * Every issue the environments answered with, open and closed listings laid together. An issue
+ * of another tracker that was imported is left out: its copy on the board stands for it.
+ */
 export function boardEntries(
   listings: ReadonlyArray<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>,
+  includeOutside: boolean,
 ): ReadonlyArray<EnvironmentIssueEntry> {
   const byId = new Map<string, EnvironmentIssueEntry>();
   for (const answers of listings) {
     for (const [environmentId, answer] of answers) {
       for (const entry of answer.entries) {
-        if (entry.tracker !== BOARD_TRACKER_KIND) continue;
         const card = { ...entry, environmentId };
         byId.set(boardCardId(card), card);
       }
     }
   }
-  return [...byId.values()];
+  const all = [...byId.values()];
+  const own = all.filter(isBoardEntry);
+  if (!includeOutside) return own;
+  const imported = new Set(
+    own.flatMap((entry) => entry.labels.map((label) => projectLabelKey(entry, label.name))),
+  );
+  return all.filter(
+    (entry) =>
+      isBoardEntry(entry) || !imported.has(projectLabelKey(entry, boardImportLabel(entry))),
+  );
+}
+
+export function isBoardEntry(entry: Pick<EnvironmentIssueEntry, "tracker">): boolean {
+  return entry.tracker === BOARD_TRACKER_KIND;
+}
+
+const projectLabelKey = (entry: EnvironmentIssueEntry, label: string) =>
+  `${entry.environmentId}\u0000${entry.projectId}\u0000${label}`;
+
+/** The open issues of other trackers that have no copy on their project's board yet. */
+export function boardImportCandidates(
+  entries: ReadonlyArray<EnvironmentIssueEntry>,
+): ReadonlyArray<EnvironmentIssueEntry> {
+  return entries.filter((entry) => !isBoardEntry(entry) && entry.state.category === "open");
+}
+
+/**
+ * The column a card sits in. A board issue's state is its column. Another tracker's issue goes
+ * where its own state name says when the board has a column of that name, and otherwise by
+ * whether it is open, done, or closed some other way.
+ */
+export function boardColumnOf(entry: Pick<EnvironmentIssueEntry, "tracker" | "state">): string {
+  if (isBoardEntry(entry)) return entry.state.name;
+  const named = BOARD_WORKFLOW.find(
+    (state) => state.name.toLowerCase() === entry.state.name.toLowerCase(),
+  );
+  if (named !== undefined) return named.name;
+  if (entry.state.category === "open") return BOARD_DEFAULT_STATE;
+  const completed =
+    entry.state.closeReason === undefined || entry.state.closeReason === "completed";
+  return BOARD_WORKFLOW.filter((state) => state.category === "closed").find(
+    (state) => (state.closeReason === "completed") === completed,
+  )!.name;
+}
+
+/**
+ * The state to ask a tracker for when a card is dropped in a column, out of the states the
+ * issue can be in. Null when the tracker has nothing that means the column: GitHub knows open
+ * and closed, so a card cannot be moved between two open columns there.
+ */
+export function boardMoveTarget(
+  states: ReadonlyArray<IssueState>,
+  current: IssueState,
+  column: IssueState,
+): string | null {
+  const named = states.find((state) => state.name.toLowerCase() === column.name.toLowerCase());
+  if (named !== undefined) return named.name;
+  if (column.category === "open") {
+    if (current.category === "open") return null;
+    return states.find((state) => state.category === "open")?.name ?? null;
+  }
+  const completes = column.closeReason === "completed";
+  const closing = states.filter((state) => state.category === "closed");
+  const match = closing.find(
+    (state) => (state.closeReason === undefined || state.closeReason === "completed") === completes,
+  );
+  return (match ?? (completes ? closing[0] : undefined))?.name ?? null;
 }
 
 /** Where each project files a new issue, as the server named its board. */
@@ -84,7 +155,7 @@ export function boardColumns(
   return BOARD_WORKFLOW.map((state) => ({
     state,
     cards: shown
-      .filter((entry) => (moves.get(boardCardId(entry)) ?? entry.state.name) === state.name)
+      .filter((entry) => (moves.get(boardCardId(entry)) ?? boardColumnOf(entry)) === state.name)
       .toSorted(
         (a, b) =>
           priorityRank(a) - priorityRank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
@@ -124,6 +195,8 @@ export interface BoardSearch {
   readonly boardProjectId?: ProjectId | undefined;
   readonly q?: string | undefined;
   readonly cycle?: string | undefined;
+  /** Leaves other trackers' issues off the board. */
+  readonly boardOnly?: true | undefined;
 }
 
 const text = (value: unknown): string | undefined => {
@@ -139,4 +212,5 @@ export const boardSearchFromUrl = (raw: Record<string, unknown>): BoardSearch =>
   boardProjectId: text(raw.boardProjectId) as ProjectId | undefined,
   q: text(raw.q),
   cycle: text(raw.cycle),
+  boardOnly: raw.boardOnly === true || raw.boardOnly === "true" ? true : undefined,
 });

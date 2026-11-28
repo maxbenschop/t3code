@@ -4,11 +4,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   boardCardId,
+  boardColumnOf,
   boardColumns,
   boardCycles,
   boardEntries,
   boardLinkedThreadCounts,
+  boardImportCandidates,
   boardLinkKey,
+  boardMoveTarget,
   boardScopes,
 } from "./board.logic";
 
@@ -86,18 +89,75 @@ describe("board", () => {
     expect(boardCycles(entries)).toEqual(["Sprint 9", "Sprint 10"]);
   });
 
-  it("reads only the board's rows and scopes out of a mixed listing", () => {
+  const outside = (number: number, state: object) =>
+    ({
+      ...issue(number, "open"),
+      tracker: "github",
+      host: "github.com",
+      scope: "Acme/Web",
+      key: String(number),
+      displayKey: `#${number}`,
+      state,
+    }) as EnvironmentIssueEntry;
+  const OPEN = { category: "open", name: "Open" } as const;
+  const COMPLETED = { category: "closed", name: "Completed", closeReason: "completed" } as const;
+  const NOT_PLANNED = {
+    category: "closed",
+    name: "Not planned",
+    closeReason: "not-planned",
+  } as const;
+  const column = (name: string) => {
+    const [found] = boardColumns([], { query: "", cycle: null }, new Map()).filter(
+      (candidate) => candidate.state.name === name,
+    );
+    return found!.state;
+  };
+
+  it("lays another tracker's issues beside the board's, minus the ones already imported", () => {
     const answer = {
-      entries: [entries[0], { ...entries[1], tracker: "github", host: "github.com" }],
+      entries: [
+        issue(1, "Todo", ["imported:acme/web#7"]),
+        outside(7, OPEN),
+        outside(8, OPEN),
+        outside(9, COMPLETED),
+      ],
       scopes: [
         { projectId: "project-1", tracker: "board", scope: "WEB" },
-        { projectId: "project-1", tracker: "github", scope: "owner/repo" },
+        { projectId: "project-1", tracker: "github", scope: "Acme/Web" },
       ],
     } as unknown as IssueListResult;
-    expect(boardEntries([[[ENVIRONMENT, answer]]]).map((entry) => entry.key)).toEqual(["WEB-1"]);
+    const all = boardEntries([[[ENVIRONMENT, answer]]], true);
+    expect(all.map((entry) => entry.displayKey)).toEqual(["WEB-1", "#8", "#9"]);
+    expect(boardImportCandidates(all).map((entry) => entry.displayKey)).toEqual(["#8"]);
+    expect(boardEntries([[[ENVIRONMENT, answer]]], false).map((entry) => entry.key)).toEqual([
+      "WEB-1",
+    ]);
     expect(boardScopes([[ENVIRONMENT, answer]])).toEqual([
       { environmentId: ENVIRONMENT, projectId: "project-1", tracker: "board", scope: "WEB" },
     ]);
+  });
+
+  it("places another tracker's issue by its state name, else by how it stands", () => {
+    expect(
+      [
+        OPEN,
+        COMPLETED,
+        NOT_PLANNED,
+        { category: "open", name: "in review" },
+        { category: "closed", name: "Closed" },
+      ].map((state) => boardColumnOf(outside(1, state))),
+    ).toEqual(["Todo", "Done", "Canceled", "In Review", "Done"]);
+  });
+
+  it("asks a tracker only for a state it has", () => {
+    const github = [OPEN, COMPLETED, NOT_PLANNED];
+    expect(boardMoveTarget(github, OPEN, column("Done"))).toBe("Completed");
+    expect(boardMoveTarget(github, OPEN, column("Canceled"))).toBe("Not planned");
+    expect(boardMoveTarget(github, COMPLETED, column("Backlog"))).toBe("Open");
+    expect(boardMoveTarget(github, OPEN, column("In Progress"))).toBeNull();
+    const workflow = [OPEN, { category: "open", name: "In Progress" } as const, COMPLETED];
+    expect(boardMoveTarget(workflow, OPEN, column("In Progress"))).toBe("In Progress");
+    expect(boardMoveTarget(workflow, OPEN, column("Canceled"))).toBeNull();
   });
 
   it("counts the threads linked to an issue in its own environment", () => {

@@ -44,7 +44,8 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
-import { boardCardId } from "./board.logic";
+import { issueTrackerPresentation } from "../issue/issuePresentation";
+import { boardCardId, isBoardEntry } from "./board.logic";
 
 export const BOARD_PRIORITY_PRESENTATION = {
   urgent: { label: msg("Urgent", { $context: "issue priority" }), Icon: CircleAlertIcon },
@@ -71,19 +72,29 @@ function BoardCardBody({
   const cycle = boardCycleOf(entry.labels);
   const tags = entry.labels.filter((label) => !isBoardFieldLabel(label.name));
   const presentation = priority === null ? null : BOARD_PRIORITY_PRESENTATION[priority];
+  // Another tracker's card wears that tracker's mark where a board card shows its priority.
+  const tracker = isBoardEntry(entry) ? null : issueTrackerPresentation(entry.tracker);
   const PriorityIcon = presentation?.Icon ?? MinusIcon;
   return (
     <>
       <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <PriorityIcon
-          role="img"
-          aria-label={
-            presentation === null
-              ? gt("No priority")
-              : gt("{priority} priority", { priority: resolve(presentation.label) })
-          }
-          className={cn("size-3.5 shrink-0", priority === "urgent" && "text-destructive")}
-        />
+        {tracker === null ? (
+          <PriorityIcon
+            role="img"
+            aria-label={
+              presentation === null
+                ? gt("No priority")
+                : gt("{priority} priority", { priority: resolve(presentation.label) })
+            }
+            className={cn("size-3.5 shrink-0", priority === "urgent" && "text-destructive")}
+          />
+        ) : (
+          <tracker.Icon
+            role="img"
+            aria-label={tracker.providerName}
+            className="size-3.5 shrink-0"
+          />
+        )}
         <span className="truncate font-mono">{entry.displayKey}</span>
         {showProject ? <span className="truncate">· {entry.projectTitle}</span> : null}
       </span>
@@ -206,7 +217,7 @@ function BoardCardImpl({
               <MessagesSquareIcon />
               <T>Start a thread</T>
             </MenuItem>
-            {canWrite ? (
+            {canWrite && isBoardEntry(entry) ? (
               <>
                 <MenuSeparator />
                 <MenuSub>

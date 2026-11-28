@@ -17,6 +17,14 @@ Click **Board** at the bottom of the sidebar. With several projects, pick one fr
 
 The board keeps the 50 most recently closed issues in view; older ones are still on the **Issues** page.
 
+## Issues from GitHub and other trackers
+
+A project's GitHub, GitLab or Linear issues appear on the board beside its own, marked with their tracker's icon. Turn them off under **Sources**.
+
+- **Where they sit**: An issue whose state has a column's name goes in that column. Otherwise open issues sit in **Todo**, completed ones in **Done**, and ones closed any other way in **Canceled**.
+- **Moving them**: Dropping a card changes the issue on its tracker, so it can only go where that tracker has a state. A GitHub issue is open or closed: drag it to **Done** or **Canceled** to close it, or back to an open column to reopen it.
+- **Import**: **Sources → Import** copies those open issues onto the board, where they move through every column. Each copy links back to its original and takes its place on the board. The original is not changed, and later edits on either side do not carry over.
+
 ## Boards and agents
 
 Board issues are ordinary issues to an agent. It can list, read, file, comment on and move them, and link them to its thread, with the same tools it uses for GitHub or Linear. A project's board is where an agent files an issue when you don't name a tracker; name the repository to file on GitHub instead.

@@ -33,6 +33,8 @@ export type BoardPriority = (typeof BOARD_PRIORITIES)[number];
  */
 const PRIORITY_LABEL_PREFIX = "priority:";
 const CYCLE_LABEL_PREFIX = "cycle:";
+/** Marks a board issue copied from another tracker, naming the original (`imported:acme/web#12`). */
+const IMPORT_LABEL_PREFIX = "imported:";
 
 export const BOARD_PRIORITY_COLORS: Record<BoardPriority, string> = {
   urgent: "e5484d",
@@ -72,11 +74,15 @@ export function boardCycleOf(labels: ReadonlyArray<Pick<IssueLabel, "name">>) {
   return null;
 }
 
+/** Names an issue of another tracker on the board issue copied from it. */
+export function boardImportLabel(source: { readonly scope: string; readonly key: string }): string {
+  return `${IMPORT_LABEL_PREFIX}${source.scope.toLowerCase()}#${source.key}`;
+}
+
 /** Whether a label carries a board field rather than being a tag somebody chose. */
 export function isBoardFieldLabel(name: string): boolean {
-  return (
-    labelValue(name, PRIORITY_LABEL_PREFIX) !== null ||
-    labelValue(name, CYCLE_LABEL_PREFIX) !== null
+  return [PRIORITY_LABEL_PREFIX, CYCLE_LABEL_PREFIX, IMPORT_LABEL_PREFIX].some(
+    (prefix) => labelValue(name, prefix) !== null,
   );
 }
 

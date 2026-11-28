@@ -15,6 +15,7 @@ import {
   BOARD_DEFAULT_STATE,
   BOARD_TRACKER_HOST,
   BOARD_TRACKER_KIND,
+  BOARD_WORKFLOW,
   withBoardField,
   type BoardPriority,
   type EnvironmentId,
@@ -27,6 +28,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   CircleIcon,
+  DownloadIcon,
   FolderIcon,
   LayersIcon,
   LoaderCircleIcon,
@@ -39,7 +41,10 @@ import { msg, T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
-import { issueStatePresentation } from "~/components/issue/issuePresentation";
+import {
+  issueStatePresentation,
+  issueTrackerPresentation,
+} from "~/components/issue/issuePresentation";
 import { readableFailure } from "~/components/pullRequest/pullRequestDetail.logic";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
 import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
@@ -52,7 +57,16 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "~/components/ui/sheet";
 import { SidebarInset } from "~/components/ui/sidebar";
@@ -66,19 +80,25 @@ import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useProjects, useThreadShells } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
+import { boardIssueRead } from "~/state/board";
 import { issueEnvironment, refreshIssueLists, useIssueList } from "~/state/issues";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { BoardCard, BoardCardPreview } from "./BoardCard";
+import { BoardImportDialog } from "./BoardImportDialog";
 import { BoardIssueDialog, type BoardIssueScope } from "./BoardIssueDialog";
 import {
   boardCardId,
+  boardColumnOf,
   boardColumns,
   boardCycles,
   boardEntries,
+  boardImportCandidates,
   boardLinkedThreadCounts,
   boardLinkKey,
+  boardMoveTarget,
   boardScopes,
+  isBoardEntry,
   type BoardSearch,
 } from "./board.logic";
 
@@ -115,6 +135,7 @@ export function BoardPage() {
   const issuesSupported = useIssuesSupported();
   const handleNewThread = useNewThreadHandler();
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
+  const readIssue = useAtomCommand(boardIssueRead, { reportFailure: false });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
 
   const capableEnvironments = environments.filter(
@@ -134,12 +155,10 @@ export function BoardPage() {
         environmentId: environment.environmentId,
         input: chosenProject === null ? input : { ...input, projectId: chosenProject.projectId },
       }));
-  const openTargets = targetsFor({ state: "open", host: BOARD_TRACKER_HOST, limit: OPEN_LIMIT });
-  const closedTargets = targetsFor({
-    state: "closed",
-    host: BOARD_TRACKER_HOST,
-    limit: CLOSED_LIMIT,
-  });
+  // Without a host the listing also reads each project's other trackers, such as GitHub.
+  const host = search.boardOnly ? { host: BOARD_TRACKER_HOST } : {};
+  const openTargets = targetsFor({ state: "open", ...host, limit: OPEN_LIMIT });
+  const closedTargets = targetsFor({ state: "closed", ...host, limit: CLOSED_LIMIT });
   const open = useIssueList(openTargets);
   const closed = useIssueList(closedTargets);
   const isPending = open.isPending || closed.isPending;
@@ -155,7 +174,8 @@ export function BoardPage() {
     { key: JSON.stringify(openTargets) },
   );
 
-  const entries = boardEntries([open.answers, closed.answers]);
+  const entries = boardEntries([open.answers, closed.answers], search.boardOnly !== true);
+  const importable = boardImportCandidates(entries);
   const projectTitles = new Map(
     projects.map((project) => [projectKey(project.environmentId, project.id), project.title]),
   );
@@ -174,6 +194,7 @@ export function BoardPage() {
   const [dragging, setDragging] = useState<string | null>(null);
   const [composing, setComposing] = useState<string | null>(null);
   const [opened, setOpened] = useState<EnvironmentIssueEntry | null>(null);
+  const [importing, setImporting] = useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const entryById = new Map(entries.map((entry) => [boardCardId(entry), entry]));
@@ -200,6 +221,7 @@ export function BoardPage() {
           : {}),
         ...(merged.q ? { q: merged.q } : {}),
         ...(merged.cycle ? { cycle: merged.cycle } : {}),
+        ...(merged.boardOnly ? { boardOnly: true as const } : {}),
       },
     });
   };
@@ -219,20 +241,49 @@ export function BoardPage() {
       description: readableFailure(failure, m(msg("The board refused it."))),
     });
 
-  const move = async (entry: EnvironmentIssueEntry, state: string) => {
-    const id = boardCardId(entry);
-    if ((activeMoves.get(id) ?? entry.state.name) === state) return;
-    setMoves((current) => new Map(current).set(id, { state, since: entry.updatedAt }));
-    const result = await setState({
+  /** The tracker's own name for a column: the column's, on the board; asked of any other. */
+  const stateFor = async (entry: EnvironmentIssueEntry, column: IssueState) => {
+    if (isBoardEntry(entry)) return column.name;
+    const detail = await readIssue({
       environmentId: entry.environmentId,
-      input: { ...reference(entry), state },
+      input: reference(entry),
     });
-    if (result._tag === "Failure") {
+    if (detail._tag === "Failure") {
+      report(m(msg("The issue could not be moved")), squashAtomCommandFailure(detail));
+      return null;
+    }
+    const target = boardMoveTarget(detail.value.states, detail.value.state, column);
+    if (target === null) {
+      toastManager.add({
+        type: "info",
+        title: gt("{tracker} has no {column} state", {
+          tracker: issueTrackerPresentation(entry.tracker).providerName,
+          column: column.name,
+        }),
+        description: gt("Import the issue to the board to move it through every column."),
+      });
+    }
+    return target;
+  };
+
+  const move = async (entry: EnvironmentIssueEntry, column: IssueState) => {
+    const id = boardCardId(entry);
+    if ((activeMoves.get(id) ?? boardColumnOf(entry)) === column.name) return;
+    setMoves((current) => new Map(current).set(id, { state: column.name, since: entry.updatedAt }));
+    const forget = () =>
       setMoves((current) => {
         const next = new Map(current);
         next.delete(id);
         return next;
       });
+    const state = await stateFor(entry, column);
+    if (state === null) return forget();
+    const result = await setState({
+      environmentId: entry.environmentId,
+      input: { ...reference(entry), state },
+    });
+    if (result._tag === "Failure") {
+      forget();
       report(m(msg("The issue could not be moved")), squashAtomCommandFailure(result));
       return;
     }
@@ -272,7 +323,8 @@ export function BoardPage() {
     setDragging(null);
     const entry = entryById.get(String(event.active.id));
     if (entry === undefined || event.over === null) return;
-    void move(entry, String(event.over.id));
+    const column = BOARD_WORKFLOW.find((state) => state.name === String(event.over?.id));
+    if (column !== undefined) void move(entry, column);
   };
 
   const noneAnswered = open.answers.length === 0;
@@ -435,6 +487,33 @@ export function BoardPage() {
             </Menu>
           ) : null}
           <div className="min-w-0 flex-1" />
+          <Menu>
+            <MenuTrigger aria-label={gt("Board sources")} render={<Button variant="outline" />}>
+              <LayersIcon aria-hidden />
+              <T context="button, chooses which trackers the board shows">Sources</T>
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuCheckboxItem
+                checked={search.boardOnly !== true}
+                onCheckedChange={(checked) =>
+                  updateSearch({ boardOnly: checked ? undefined : true })
+                }
+              >
+                <T>Show issues from other trackers</T>
+              </MenuCheckboxItem>
+              <MenuSeparator />
+              <MenuItem
+                disabled={importable.length === 0 || scopes.length === 0}
+                onClick={() => setImporting(true)}
+              >
+                <DownloadIcon />
+                {gt(
+                  "{count, plural, =0 {Nothing to import} one {Import {count} issue to the board…} other {Import {count} issues to the board…}}",
+                  { count: importable.length },
+                )}
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
           <Button
             size="icon"
             variant="outline"
@@ -460,6 +539,14 @@ export function BoardPage() {
           onClose={() => setComposing(null)}
         />
       )}
+
+      {importing ? (
+        <BoardImportDialog
+          candidates={importable}
+          scopes={scopes}
+          onClose={() => setImporting(false)}
+        />
+      ) : null}
 
       <Sheet
         open={opened !== null}
