@@ -35,6 +35,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   SquareKanbanIcon,
+  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
@@ -368,7 +369,7 @@ export function BoardPage() {
       onDragCancel={() => setDragging(null)}
       onDragEnd={onDragEnd}
     >
-      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-5 pb-5 sm:px-6">
+      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-5 pb-5 [scrollbar-width:none] sm:px-6">
         {columns.map((column) => (
           <BoardColumnView
             key={column.state.name}
@@ -554,18 +555,32 @@ export function BoardPage() {
           if (!next) setOpened(null);
         }}
       >
-        <SheetPopup side="right" className="w-[min(92vw,44rem)] max-w-none">
+        <SheetPopup side="right" showCloseButton={false} className="w-[min(92vw,44rem)] max-w-none">
           <SheetHeader className="sr-only">
             <SheetTitle>{opened?.displayKey ?? gt("Issue")}</SheetTitle>
           </SheetHeader>
           {opened === null ? null : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-              <IssueDetailPanel
-                key={boardCardId(opened)}
-                environmentId={opened.environmentId}
-                listEntry={opened}
-                reference={reference(opened)}
-              />
+            // The panel is built for the page background and for a tab bar above it, so the
+            // sheet supplies both: its sticky section headers would otherwise show as bands.
+            <div className="flex min-h-0 flex-1 flex-col bg-background [&_*]:[scrollbar-width:none]">
+              <div className="flex h-10 shrink-0 items-center justify-end px-2">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={gt("Close", { $context: "button, closes the panel" })}
+                  onClick={() => setOpened(null)}
+                >
+                  <XIcon />
+                </Button>
+              </div>
+              <div className="min-h-0 flex-1">
+                <IssueDetailPanel
+                  key={boardCardId(opened)}
+                  environmentId={opened.environmentId}
+                  listEntry={opened}
+                  reference={reference(opened)}
+                />
+              </div>
             </div>
           )}
         </SheetPopup>
@@ -635,7 +650,7 @@ function BoardColumnView({
           </Button>
         )}
       </h2>
-      <div className="flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
+      <div className="flex min-h-16 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 [scrollbar-width:none]">
         {children}
       </div>
     </section>
