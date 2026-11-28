@@ -20,6 +20,8 @@ ours to distribute (see [TRADEMARK.md](../TRADEMARK.md)).
   Todo). An `autopilot:review` or `autopilot:done` label, set at hand-off from the board's
   settings, makes the reactor start the reviewer itself and send findings back to the working
   thread, for at most three rounds; `done` also closes an issue that passes.
+- **A Board settings page** under Settings ([BoardSettingsPanel.tsx](../apps/web/src/components/board/BoardSettingsPanel.tsx)):
+  device preferences, kept in local storage like the board's last view.
 - **A Board page** in the web app ([components/board](../apps/web/src/components/board)), reached
   from the sidebar footer.
 - **Shared constants** in [contracts/board.ts](../packages/contracts/src/board.ts). Priority and
@@ -31,15 +33,17 @@ ours to distribute (see [TRADEMARK.md](../TRADEMARK.md)).
 Upstream lands hundreds of commits a week, so the fork touches as few upstream lines as it can.
 New code goes in new files. The edits to upstream files are a handful of inserted lines:
 
-| File                                                  | What is added                    |
-| ----------------------------------------------------- | -------------------------------- |
-| `apps/server/src/issue/IssueTrackerRegistry.ts`       | registers the board tracker      |
-| `apps/server/src/issue/IssueService.ts`               | binds every project to its board |
-| `apps/server/src/server.ts`                           | starts the board flow reactor    |
-| `apps/web/src/components/sidebar/SidebarChrome.tsx`   | one `<BoardSidebarItem />`       |
-| `apps/web/src/components/sidebar/mainAppLocation.ts`  | `/board` is a utility page       |
-| `apps/web/src/components/issue/issuePresentation.tsx` | the board's name and icon        |
-| `packages/contracts/src/index.ts`                     | exports `board.ts`               |
+| File                                                      | What is added                     |
+| --------------------------------------------------------- | --------------------------------- |
+| `apps/server/src/issue/IssueTrackerRegistry.ts`           | registers the board tracker       |
+| `apps/server/src/issue/IssueService.ts`                   | binds every project to its board  |
+| `apps/server/src/server.ts`                               | starts the board flow reactor     |
+| `apps/web/src/components/settings/settingsSearch.ts`      | registers the Board settings page |
+| `apps/web/src/components/settings/SettingsSidebarNav.tsx` | its sidebar icon                  |
+| `apps/web/src/components/sidebar/SidebarChrome.tsx`       | one `<BoardSidebarItem />`        |
+| `apps/web/src/components/sidebar/mainAppLocation.ts`      | `/board` is a utility page        |
+| `apps/web/src/components/issue/issuePresentation.tsx`     | the board's name and icon         |
+| `packages/contracts/src/index.ts`                         | exports `board.ts`                |
 
 Keep it that way. Before changing an upstream file, look for a way to do it from a file of the
 fork's own. Never add a migration to `apps/server/src/persistence/Migrations`, never add an RPC

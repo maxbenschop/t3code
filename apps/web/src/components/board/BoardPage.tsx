@@ -40,13 +40,11 @@ import {
   ScanSearchIcon,
   Settings2Icon,
   SquareKanbanIcon,
-  XIcon,
   type LucideIcon,
 } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
-import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import {
   issueStatePresentation,
   issueTrackerPresentation,
@@ -112,6 +110,12 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  BoardIssuePanel,
+  closeBoardIssue,
+  openBoardIssue,
+  useBoardPanelOpen,
+} from "./BoardIssuePanel";
 import { BoardProjectPicker } from "./BoardProjectPicker";
 import { BoardImportDialog } from "./BoardImportDialog";
 import { BoardIssueDialog, type BoardIssueScope } from "./BoardIssueDialog";
@@ -241,7 +245,7 @@ export function BoardPage() {
   const [moves, setMoves] = useState<ReadonlyMap<string, PendingMove>>(new Map());
   const [dragging, setDragging] = useState<string | null>(null);
   const [composing, setComposing] = useState<string | null>(null);
-  const [opened, setOpened] = useState<EnvironmentIssueEntry | null>(null);
+  const panelOpen = useBoardPanelOpen();
   const [importing, setImporting] = useState(false);
   const [handingOff, setHandingOff] = useState<ReadonlySet<string>>(new Set());
   const [handOff] = useLocalStorage(
@@ -253,7 +257,6 @@ export function BoardPage() {
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const createIssue = useAtomCommand(issueEnvironment.create, { reportFailure: false });
-  const isOpened = opened !== null;
   // Linear's key for a new issue; off while a dialog is up, where a letter is just a letter.
   const canCompose = scopes.length > 0 && composing === null && !importing;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener for the board's own keys, which belong to no focused element
@@ -261,7 +264,6 @@ export function BoardPage() {
     const onKeyDown = (event: KeyboardEvent) => {
       // A menu, dialog or field takes the key first.
       if (event.defaultPrevented) return;
-      if (event.key === "Escape" && isOpened) return setOpened(null);
       const target = event.target;
       const typing =
         target instanceof HTMLElement &&
@@ -274,7 +276,7 @@ export function BoardPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpened, canCompose]);
+  }, [canCompose]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const entryById = new Map(entries.map((entry) => [boardCardId(entry), entry]));
@@ -494,7 +496,7 @@ export function BoardPage() {
   };
 
   /** Starts an agent on the issue and stays on the board; the card moves as the agent works. */
-  const startThread = async (picked: EnvironmentIssueEntry) => {
+  const startThread = async (picked: EnvironmentIssueEntry, fromPanel = false) => {
     if (!handOff.autoSend) return openDraft(picked);
     let entry = picked;
     const plan = launchPlan(picked);
@@ -543,7 +545,10 @@ export function BoardPage() {
       entry = { ...picked, ...board, host: board.host ?? BOARD_TRACKER_HOST, ...created.value };
       refreshIssueLists(picked.environmentId);
       // The panel follows the issue to its copy, unless starting was what closed it.
-      if (!closesPanel && opened !== null && boardCardId(opened) === cardId) setOpened(entry);
+      if (fromPanel) {
+        closeBoardIssue(picked);
+        if (!closesPanel) openBoardIssue(entry);
+      }
     }
     // How far the board carries it afterwards rides on the issue, where the server reads it.
     if (entry === picked && isBoardEntry(picked)) {
@@ -677,13 +682,7 @@ export function BoardPage() {
       onDragCancel={() => setDragging(null)}
       onDragEnd={onDragEnd}
     >
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 gap-3 overflow-x-auto px-5 pb-5 [scrollbar-width:none] sm:px-6",
-          // Room to scroll the last columns out from under the open issue.
-          opened !== null && "pe-164 sm:pe-164",
-        )}
-      >
+      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-5 pb-5 [scrollbar-width:none] sm:px-6">
         {boardVisibleColumns(columns, dragging !== null).map((column) => (
           <BoardColumnView
             key={column.state.name}
@@ -700,7 +699,7 @@ export function BoardPage() {
                 onOpenThread={openThread}
                 onMove={(target, state) => void move(target, state)}
                 cycles={cycles}
-                onOpen={setOpened}
+                onOpen={openBoardIssue}
                 onPriority={(target, priority: BoardPriority | null) =>
                   void setField(target, "priority", priority)
                 }
@@ -719,128 +718,174 @@ export function BoardPage() {
   );
 
   return (
-    <SidebarInset className="relative h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <WorkspacePageHeader electron={isElectron} className="relative bg-background">
-          <WorkspaceBreadcrumb ariaLabel={gt("Board breadcrumb")}>
-            <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">
-                <T context="page title, kanban board of issues">Board</T>
-              </h1>
-            </WorkspaceBreadcrumbItem>
-          </WorkspaceBreadcrumb>
-        </WorkspacePageHeader>
-        <div className="flex flex-wrap items-center gap-2 px-5 pt-6 pb-4 sm:px-6">
-          {boardProjects.length > 1 ? (
-            <BoardProjectPicker
-              projects={boardProjects.map((project) => ({
-                key: projectKey(project.environmentId, project.id),
-                title: project.title,
-              }))}
-              value={chosenKey}
-              onChange={(next) => {
-                const project = boardProjects.find(
-                  (candidate) => projectKey(candidate.environmentId, candidate.id) === next,
-                );
-                updateSearch({
-                  boardEnvironmentId: project?.environmentId,
-                  boardProjectId: project?.id,
-                });
-              }}
-            />
-          ) : null}
-          <div className="min-w-48 flex-1 sm:max-w-sm">
-            <PullRequestSearchInput
-              value={search.q ?? ""}
-              label={gt("Search the board")}
-              placeholder={gt("Search the board")}
-              onChange={(q) => updateSearch({ q: q || undefined })}
-              onSubmit={(q) => updateSearch({ q: q || undefined })}
-            />
-          </div>
-          {cycles.length > 0 || search.cycle !== undefined ? (
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <div className="relative flex min-h-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+          <WorkspacePageHeader
+            electron={isElectron}
+            reserveNativeControls={!panelOpen}
+            className="relative bg-background"
+          >
+            <WorkspaceBreadcrumb ariaLabel={gt("Board breadcrumb")}>
+              <WorkspaceBreadcrumbItem current>
+                <h1 className="truncate">
+                  <T context="page title, kanban board of issues">Board</T>
+                </h1>
+              </WorkspaceBreadcrumbItem>
+            </WorkspaceBreadcrumb>
+          </WorkspacePageHeader>
+          <div className="flex flex-wrap items-center gap-2 px-5 pt-6 pb-4 sm:px-6">
+            {boardProjects.length > 1 ? (
+              <BoardProjectPicker
+                projects={boardProjects.map((project) => ({
+                  key: projectKey(project.environmentId, project.id),
+                  title: project.title,
+                }))}
+                value={chosenKey}
+                onChange={(next) => {
+                  const project = boardProjects.find(
+                    (candidate) => projectKey(candidate.environmentId, candidate.id) === next,
+                  );
+                  updateSearch({
+                    boardEnvironmentId: project?.environmentId,
+                    boardProjectId: project?.id,
+                  });
+                }}
+              />
+            ) : null}
+            <div className="min-w-48 flex-1 sm:max-w-sm">
+              <PullRequestSearchInput
+                value={search.q ?? ""}
+                label={gt("Search the board")}
+                placeholder={gt("Search the board")}
+                onChange={(q) => updateSearch({ q: q || undefined })}
+                onSubmit={(q) => updateSearch({ q: q || undefined })}
+              />
+            </div>
+            {cycles.length > 0 || search.cycle !== undefined ? (
+              <Menu>
+                <MenuTrigger
+                  aria-label={gt("Filter by cycle")}
+                  render={<Button variant="outline" />}
+                >
+                  <RefreshCwIcon aria-hidden />
+                  <span className="truncate">{search.cycle ?? gt("All cycles")}</span>
+                </MenuTrigger>
+                <MenuPopup align="start">
+                  <MenuRadioGroup
+                    value={search.cycle ?? ALL_CYCLES}
+                    onValueChange={(next) =>
+                      updateSearch({ cycle: next === ALL_CYCLES ? undefined : String(next) })
+                    }
+                  >
+                    <MenuRadioItem value={ALL_CYCLES} closeOnClick>
+                      <T>All cycles</T>
+                    </MenuRadioItem>
+                    {[...new Set([...cycles, ...(search.cycle ? [search.cycle] : [])])].map(
+                      (cycle) => (
+                        <MenuRadioItem key={cycle} value={cycle} closeOnClick>
+                          {cycle}
+                        </MenuRadioItem>
+                      ),
+                    )}
+                  </MenuRadioGroup>
+                </MenuPopup>
+              </Menu>
+            ) : null}
+            <div className="min-w-0 flex-1" />
             <Menu>
-              <MenuTrigger aria-label={gt("Filter by cycle")} render={<Button variant="outline" />}>
-                <RefreshCwIcon aria-hidden />
-                <span className="truncate">{search.cycle ?? gt("All cycles")}</span>
+              <MenuTrigger aria-label={gt("Board sources")} render={<Button variant="outline" />}>
+                <LayersIcon aria-hidden />
+                <T context="button, chooses which trackers the board shows">Sources</T>
               </MenuTrigger>
-              <MenuPopup align="start">
-                <MenuRadioGroup
-                  value={search.cycle ?? ALL_CYCLES}
-                  onValueChange={(next) =>
-                    updateSearch({ cycle: next === ALL_CYCLES ? undefined : String(next) })
+              <MenuPopup align="end">
+                <MenuCheckboxItem
+                  checked={search.boardOnly !== true}
+                  onCheckedChange={(checked) =>
+                    updateSearch({ boardOnly: checked ? undefined : true })
                   }
                 >
-                  <MenuRadioItem value={ALL_CYCLES} closeOnClick>
-                    <T>All cycles</T>
-                  </MenuRadioItem>
-                  {[...new Set([...cycles, ...(search.cycle ? [search.cycle] : [])])].map(
-                    (cycle) => (
-                      <MenuRadioItem key={cycle} value={cycle} closeOnClick>
-                        {cycle}
-                      </MenuRadioItem>
-                    ),
+                  <T>Show issues from other trackers</T>
+                </MenuCheckboxItem>
+                <MenuSeparator />
+                <MenuItem
+                  disabled={importable.length === 0 || scopes.length === 0}
+                  onClick={() => setImporting(true)}
+                >
+                  <DownloadIcon />
+                  {gt(
+                    "{count, plural, =0 {Nothing to import} one {Import {count} issue to the board…} other {Import {count} issues to the board…}}",
+                    { count: importable.length },
                   )}
-                </MenuRadioGroup>
+                </MenuItem>
               </MenuPopup>
             </Menu>
-          ) : null}
-          <div className="min-w-0 flex-1" />
-          <Menu>
-            <MenuTrigger aria-label={gt("Board sources")} render={<Button variant="outline" />}>
-              <LayersIcon aria-hidden />
-              <T context="button, chooses which trackers the board shows">Sources</T>
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuCheckboxItem
-                checked={search.boardOnly !== true}
-                onCheckedChange={(checked) =>
-                  updateSearch({ boardOnly: checked ? undefined : true })
-                }
-              >
-                <T>Show issues from other trackers</T>
-              </MenuCheckboxItem>
-              <MenuSeparator />
-              <MenuItem
-                disabled={importable.length === 0 || scopes.length === 0}
-                onClick={() => setImporting(true)}
-              >
-                <DownloadIcon />
-                {gt(
-                  "{count, plural, =0 {Nothing to import} one {Import {count} issue to the board…} other {Import {count} issues to the board…}}",
-                  { count: importable.length },
-                )}
-              </MenuItem>
-            </MenuPopup>
-          </Menu>
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon"
-                variant="outline"
-                aria-label={gt("Board settings")}
-                onClick={() => void navigate({ to: "/settings/board" })}
-              >
-                <Settings2Icon />
-              </Button>
-            }
-            label={gt("Board settings")}
-          />
-          <Button
-            size="icon"
-            variant="outline"
-            aria-label={gt("Refresh the board")}
-            onClick={refresh}
-            disabled={isPending}
-          >
-            <RefreshIcon size="md" refreshing={isPending} />
-          </Button>
-          <Button disabled={scopes.length === 0} onClick={() => setComposing(BOARD_DEFAULT_STATE)}>
-            <PlusIcon aria-hidden />
-            <T>New issue</T>
-          </Button>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon"
+                  variant="outline"
+                  aria-label={gt("Board settings")}
+                  onClick={() => void navigate({ to: "/settings/board" })}
+                >
+                  <Settings2Icon />
+                </Button>
+              }
+              label={gt("Board settings")}
+            />
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label={gt("Refresh the board")}
+              onClick={refresh}
+              disabled={isPending}
+            >
+              <RefreshIcon size="md" refreshing={isPending} />
+            </Button>
+            <Button
+              disabled={scopes.length === 0}
+              onClick={() => setComposing(BOARD_DEFAULT_STATE)}
+            >
+              <PlusIcon aria-hidden />
+              <T>New issue</T>
+            </Button>
+          </div>
+          {body}
         </div>
-        {body}
+        <BoardIssuePanel
+          entries={entries}
+          renderActions={(issue) => (
+            <>
+              {canBoardReview(issue) ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={handingOff.has(boardCardId(issue))}
+                  onClick={() => {
+                    if (closesPanel) closeBoardIssue(issue);
+                    void startReview(issue);
+                  }}
+                >
+                  <ScanSearchIcon aria-hidden />
+                  <T>Review with AI</T>
+                </Button>
+              ) : null}
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={handingOff.has(boardCardId(issue))}
+                onClick={() => {
+                  // A draft opens the thread instead, which leaves the board anyway.
+                  if (closesPanel && handOff.autoSend) closeBoardIssue(issue);
+                  void startThread(issue, true);
+                }}
+              >
+                <BotIcon aria-hidden />
+                <T>Hand to agent</T>
+              </Button>
+            </>
+          )}
+        />
       </div>
 
       {composing === null ? null : (
@@ -859,65 +904,6 @@ export function BoardPage() {
           onClose={() => setImporting(false)}
         />
       ) : null}
-
-      {opened === null ? null : (
-        // Beside the board, not over it: the cards stay in reach, and another one swaps in.
-        <aside
-          aria-label={opened.displayKey}
-          className="absolute inset-y-0 end-0 z-20 flex w-[min(92vw,40rem)] flex-col border-s bg-background shadow-xl [-webkit-app-region:no-drag] [&_*]:[scrollbar-width:none]"
-        >
-          <div className="flex h-(--workspace-topbar-height) min-h-(--workspace-topbar-height) shrink-0 items-center justify-end gap-1 px-3">
-            {canBoardReview(opened) ? (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={handingOff.has(boardCardId(opened))}
-                onClick={() => {
-                  if (closesPanel) setOpened(null);
-                  void startReview(opened);
-                }}
-              >
-                <ScanSearchIcon aria-hidden />
-                <T>Review with AI</T>
-              </Button>
-            ) : null}
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={handingOff.has(boardCardId(opened))}
-              onClick={() => {
-                // A draft opens the thread instead, which leaves the board anyway.
-                if (closesPanel && handOff.autoSend) setOpened(null);
-                void startThread(opened);
-              }}
-            >
-              <BotIcon aria-hidden />
-              <T>Hand to agent</T>
-            </Button>
-            <SharedTooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={gt("Close", { $context: "button, closes the panel" })}
-                  onClick={() => setOpened(null)}
-                >
-                  <XIcon />
-                </Button>
-              }
-              label={gt("Close", { $context: "button, closes the panel" })}
-            />
-          </div>
-          <div className="min-h-0 flex-1">
-            <IssueDetailPanel
-              key={boardCardId(opened)}
-              environmentId={opened.environmentId}
-              listEntry={opened}
-              reference={reference(opened)}
-            />
-          </div>
-        </aside>
-      )}
     </SidebarInset>
   );
 }
