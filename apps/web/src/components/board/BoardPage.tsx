@@ -116,6 +116,7 @@ import { DEFAULT_INTERACTION_MODE } from "~/types";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
+  BOARD_PANEL_ROW_CLASS,
   BoardIssuePanel,
   closeBoardIssue,
   openBoardIssue,
@@ -815,7 +816,7 @@ export function BoardPage() {
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="relative flex min-h-0 flex-1">
+      <div className={cn("relative flex min-h-0 flex-1", BOARD_PANEL_ROW_CLASS)}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
           <WorkspacePageHeader
             electron={isElectron}
