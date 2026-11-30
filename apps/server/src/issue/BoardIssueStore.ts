@@ -48,6 +48,8 @@ const IssueRow = Schema.Struct({
   updatedAt: Schema.String,
   closedAt: Schema.NullOr(Schema.String),
   commentCount: Schema.Int,
+  /** The start of the newest comment, enough to tell what the board last said on the issue. */
+  lastComment: Schema.NullOr(Schema.String),
 });
 export type BoardIssueRow = typeof IssueRow.Type;
 
@@ -228,7 +230,14 @@ const make = Effect.gen(function* () {
         SELECT COUNT(*) FROM board_comments
         WHERE board_comments.scope = board_issues.scope
           AND board_comments.number = board_issues.number
-      ) AS "commentCount"
+      ) AS "commentCount",
+      (
+        SELECT substr(body, 1, 80) FROM board_comments
+        WHERE board_comments.scope = board_issues.scope
+          AND board_comments.number = board_issues.number
+        ORDER BY id DESC
+        LIMIT 1
+      ) AS "lastComment"
     FROM board_issues
   `;
 

@@ -14,6 +14,7 @@ import {
   BOARD_SHIP_PENDING_LABEL,
   BOARD_SHIP_MESSAGE_PREFIX,
   BOARD_SHIP_STOPPED_PREFIX,
+  BOARD_STAND_DOWN_PREFIX,
   boardReviewState,
   boardShipState,
   boardShipPrompt,
@@ -271,7 +272,7 @@ const make = Effect.gen(function* () {
   ) {
     yield* issues.comment({
       ...reference,
-      body: `Autopilot stopped: ${BOARD_AUTOPILOT_MAX_ROUNDS} reviews asked for changes and the work has not passed. A person needs to look at this.`,
+      body: `${BOARD_STAND_DOWN_PREFIX}${BOARD_AUTOPILOT_MAX_ROUNDS} reviews asked for changes and the work has not passed. A person needs to look at this.`,
     });
     yield* markReview(reference, detail, "stopped");
   });

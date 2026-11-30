@@ -58,6 +58,9 @@ const BOARD_SHIP_CLEAR_LABEL = `${SHIP_LABEL_PREFIX}off`;
 const REVIEW_LABEL_PREFIX = "review:";
 export const BOARD_REVIEW_PASSED_LABEL = `${REVIEW_LABEL_PREFIX}passed`;
 export const BOARD_REVIEW_CLEAR_LABEL = `${REVIEW_LABEL_PREFIX}off`;
+/** How the board's comment begins when autopilot gives up on an issue. */
+export const BOARD_STAND_DOWN_PREFIX = "Autopilot stopped: ";
+
 /** Marks work in review that autopilot gave up on after its last allowed round. */
 export const BOARD_REVIEW_STOPPED_LABEL = `${REVIEW_LABEL_PREFIX}stopped`;
 

@@ -172,4 +172,42 @@ describe("BoardIssueTracker", () => {
       expect(page.items[0]?.labels.map((label) => label.name)).toEqual(["bug"]);
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect(
+    "lists work autopilot gave up on as waiting for a person, however old the stand-down",
+    () =>
+      Effect.gen(function* () {
+        const board = yield* BoardIssueTracker.make;
+        const scope = (yield* board.scopeFor({ id: "project-1", title: "Web" })) ?? "";
+        yield* board.create!({
+          cwd: "/repo",
+          host: "board",
+          scope,
+          title: "Gateway",
+          body: "",
+          labels: ["autopilot:review"],
+          assignees: [],
+        });
+        yield* board.setState!({ ...target(scope, "WEB-1"), state: "In Review" });
+        yield* board.comment!({
+          ...target(scope, "WEB-1"),
+          body: "Autopilot stopped: 3 reviews asked for changes and the work has not passed.",
+        });
+        const labels = () =>
+          board
+            .listIssues({
+              cwd: "/repo",
+              host: "board",
+              scope,
+              involvement: "all",
+              state: "all",
+              limit: 10,
+              sort: "created",
+            })
+            .pipe(Effect.map((page) => page.items[0]?.labels.map((label) => label.name)));
+        expect(yield* labels()).toContain("review:stopped");
+        yield* board.setState!({ ...target(scope, "WEB-1"), state: "Todo" });
+        expect(yield* labels()).not.toContain("review:stopped");
+      }).pipe(Effect.provide(layer)),
+  );
 });

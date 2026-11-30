@@ -15,6 +15,9 @@ import {
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
   BOARD_REVIEW_STATE,
+  BOARD_REVIEW_STOPPED_LABEL,
+  BOARD_STAND_DOWN_PREFIX,
+  boardReviewState,
   boardInternalLabelKind,
   boardLabelsLeavingReview,
   boardLabelsToStore,
@@ -128,11 +131,21 @@ function issueUrl(scope: string, number: number): string {
   return `t3code://board/${encodeURIComponent(scope)}/${number}`;
 }
 
+/**
+ * Work in review whose last word is autopilot standing down waits for a person, however long
+ * ago that was. Read from the issue itself, so it holds for a stand-down from before the mark.
+ */
+function withStandDown(row: BoardIssueStore.BoardIssueRow): BoardIssueStore.BoardIssueRow {
+  if (row.lastComment === null || !row.lastComment.startsWith(BOARD_STAND_DOWN_PREFIX)) return row;
+  if (boardReviewState(row.labels.map((name) => ({ name }))) !== null) return row;
+  return { ...row, labels: [...row.labels, BOARD_REVIEW_STOPPED_LABEL] };
+}
+
 function toSummary(stored: BoardIssueStore.BoardIssueRow): TrackerIssueSummary {
   // Marks written before cards shed them on leaving review stay hidden once a card has left.
   const row =
     stored.state === BOARD_REVIEW_STATE
-      ? stored
+      ? withStandDown(stored)
       : { ...stored, labels: boardLabelsLeavingReview(stored.labels) };
   const key = displayKey(row.scope, row.number);
   return {
