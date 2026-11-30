@@ -141,6 +141,62 @@ export function boardMoveTarget(
   return (match ?? (completes ? closing[0] : undefined))?.name ?? null;
 }
 
+/** Colours a board label falls back on when no tracker gave it one, picked by its name. */
+const LABEL_PALETTE = [
+  "3e63dd",
+  "30a46c",
+  "e5484d",
+  "f76b15",
+  "8e4ec6",
+  "12a594",
+  "d6409f",
+  "ffc53d",
+  "0090ff",
+  "978365",
+];
+
+function fallbackLabelColor(name: string): string {
+  let hash = 0;
+  for (const char of name.toLowerCase()) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return LABEL_PALETTE[hash % LABEL_PALETTE.length]!;
+}
+
+/**
+ * The board stores a label's name, not its colour. A label also on another tracker's issue in
+ * the same listing wears that colour, so an imported copy matches its original; any other gets
+ * a colour of its own, the same every time.
+ */
+export function boardWithLabelColors(
+  entries: ReadonlyArray<EnvironmentIssueEntry>,
+  listings: ReadonlyArray<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>,
+): ReadonlyArray<EnvironmentIssueEntry> {
+  const known = new Map<string, string>();
+  for (const answers of listings) {
+    for (const [, answer] of answers) {
+      for (const entry of answer.entries) {
+        for (const label of entry.labels) {
+          if (label.color !== null) known.set(label.name.toLowerCase(), label.color);
+        }
+      }
+    }
+  }
+  return entries.map((entry) =>
+    entry.labels.every((label) => label.color !== null)
+      ? entry
+      : {
+          ...entry,
+          labels: entry.labels.map((label) =>
+            label.color !== null
+              ? label
+              : {
+                  ...label,
+                  color: known.get(label.name.toLowerCase()) ?? fallbackLabelColor(label.name),
+                },
+          ),
+        },
+  );
+}
+
 /** Where each project files a new issue, as the server named its board. */
 export function boardScopes(
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,

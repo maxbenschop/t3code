@@ -10,6 +10,7 @@ import {
   type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -149,8 +150,14 @@ const layerFor = (world: World) =>
     ),
   );
 
+const RUN_REQUESTED_AT = DateTime.makeUnsafe("2026-11-28T09:00:00.000Z");
+
 const run = (type: "run.created" | "run.updated", status: string): OrchestrationV2DomainEvent =>
-  ({ type, threadId: THREAD_ID, payload: { status, userMessageId: MESSAGE_ID } }) as never;
+  ({
+    type,
+    threadId: THREAD_ID,
+    payload: { status, userMessageId: MESSAGE_ID, requestedAt: RUN_REQUESTED_AT },
+  }) as never;
 
 const threadEvent = (type: string, world: World, extra: object = {}): OrchestrationV2DomainEvent =>
   ({ type, threadId: THREAD_ID, payload: { ...threadOf(world), ...extra } }) as never;
@@ -313,6 +320,21 @@ describe("BoardFlowReactor", () => {
     world.message = "Independent review of WEB-1: the header\n\nYou are reviewing...";
     return [run("run.updated", "running"), run("run.updated", "completed")];
   };
+
+  it.effect("reviews work its agent moved to review itself, once per round", () => {
+    const moved = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+    moved.labels = ["autopilot:review"];
+    const reviewed = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+    reviewed.labels = ["autopilot:review"];
+    reviewed.comments = ["Verdict: approve"];
+    return Effect.gen(function* () {
+      // The agent moved the card itself mid-run, so the run ends with it already in review.
+      yield* play(moved, [run("run.updated", "completed")]);
+      assert.strictEqual(moved.launched.length, 1);
+      yield* play(reviewed, [run("run.updated", "completed")]);
+      assert.deepStrictEqual(reviewed.launched, []);
+    });
+  });
 
   it.effect("starts a reviewer when autopilot work reaches review, and only then", () => {
     const auto = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);

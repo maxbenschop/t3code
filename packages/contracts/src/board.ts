@@ -94,10 +94,22 @@ function labelValue(name: string, prefix: string): string | null {
   return name.slice(prefix.length).trim() || null;
 }
 
+/** How trackers commonly spell a priority (`priority: p0`, `priority:critical`) in the board's terms. */
+const PRIORITY_ALIASES: Record<string, BoardPriority> = {
+  p0: "urgent",
+  critical: "urgent",
+  p1: "high",
+  p2: "medium",
+  p3: "low",
+  p4: "low",
+};
+
 export function boardPriorityOf(labels: ReadonlyArray<Pick<IssueLabel, "name">>) {
   for (const label of labels) {
     const value = labelValue(label.name, PRIORITY_LABEL_PREFIX)?.toLowerCase();
-    const priority = BOARD_PRIORITIES.find((candidate) => candidate === value);
+    if (value === undefined) continue;
+    const priority =
+      BOARD_PRIORITIES.find((candidate) => candidate === value) ?? PRIORITY_ALIASES[value];
     if (priority !== undefined) return priority;
   }
   return null;

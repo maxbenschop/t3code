@@ -35,6 +35,7 @@ import {
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -394,8 +395,20 @@ const make = Effect.gen(function* () {
           "runtimeRequests",
         ]);
         if (runtimeRequests.some((request) => request.status === "pending")) return;
-        for (const issue of yield* advance(thread, "finished")) {
+        const moved = yield* advance(thread, "finished");
+        for (const issue of moved) {
           if (issue.to === "In Review") yield* reviewOnAutopilot(thread, event.payload, issue);
+        }
+        // An agent that moved its own card to review before its run ended still gets reviewed,
+        // unless a review has already looked at this round of work.
+        const since = DateTime.formatIso(event.payload.requestedAt);
+        for (const link of boardLinks(thread)) {
+          if (moved.some((issue) => issue.reference.key === link.key)) continue;
+          const reference = referenceOf(link);
+          const detail = yield* issues.detail({ ...reference, refresh: true });
+          if (detail.state.name !== "In Review") continue;
+          if (reviewsOf(detail).some((review) => review.at >= since)) continue;
+          yield* reviewOnAutopilot(thread, event.payload, { reference, detail });
         }
         return;
       }

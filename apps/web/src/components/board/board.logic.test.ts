@@ -15,7 +15,9 @@ import {
   boardLinkKey,
   boardMoveTarget,
   boardScopes,
+  boardWithLabelColors,
 } from "./board.logic";
+import { boardPriorityOf } from "@t3tools/contracts";
 
 const ENVIRONMENT = "env-1" as EnvironmentId;
 
@@ -220,5 +222,31 @@ describe("board", () => {
     expect(signature(threads.map((thread) => ({ ...thread, working: thread.id !== "b" })))).toBe(
       "a c",
     );
+  });
+
+  it("colours a board label like the same label on another tracker, else the same each time", () => {
+    const copy = issue(1, "Todo", ["area: access", "ux-research"]);
+    const original = {
+      ...issue(9, "open"),
+      tracker: "github",
+      labels: [{ name: "Area: Access", color: "d4c5f9" }],
+    } as unknown as EnvironmentIssueEntry;
+    const listing = { entries: [original] } as unknown as IssueListResult;
+    const [colored] = boardWithLabelColors([copy], [[[ENVIRONMENT, listing]]]);
+    const [again] = boardWithLabelColors([copy], [[[ENVIRONMENT, listing]]]);
+    expect(colored!.labels[0]!.color).toBe("d4c5f9");
+    expect(colored!.labels[1]!.color).toMatch(/^[0-9a-f]{6}$/);
+    expect(again!.labels[1]!.color).toBe(colored!.labels[1]!.color);
+  });
+
+  it("reads a tracker's own priority spelling", () => {
+    const of = (name: string) => boardPriorityOf([{ name }]);
+    expect([
+      of("priority: p0"),
+      of("priority: P1"),
+      of("priority:p2"),
+      of("priority: low"),
+    ]).toEqual(["urgent", "high", "medium", "low"]);
+    expect(of("priority: someday")).toBeNull();
   });
 });

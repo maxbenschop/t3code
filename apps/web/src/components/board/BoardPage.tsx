@@ -138,6 +138,7 @@ import {
   boardColumns,
   boardCycles,
   boardEntries,
+  boardWithLabelColors,
   boardImportCandidates,
   boardCopyFields,
   canBoardReview,
@@ -227,7 +228,10 @@ export function BoardPage() {
     { key: JSON.stringify(openTargets) },
   );
 
-  const entries = boardEntries([open.answers, closed.answers], search.boardOnly !== true);
+  const entries = boardWithLabelColors(
+    boardEntries([open.answers, closed.answers], search.boardOnly !== true),
+    [open.answers, closed.answers],
+  );
   const importable = boardImportCandidates(entries);
   const projectTitles = new Map(
     projects.map((project) => [projectKey(project.environmentId, project.id), project.title]),
