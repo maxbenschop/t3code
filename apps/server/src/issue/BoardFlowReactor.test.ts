@@ -447,21 +447,25 @@ describe("BoardFlowReactor", () => {
     });
   });
 
-  it.effect("stops after the last allowed round and says so on the issue", () => {
-    const world = makeWorld({ "WEB-1": "In Review" });
-    world.labels = ["autopilot:done"];
-    world.comments = [
-      "Verdict: changes needed",
-      "Verdict: changes needed",
-      "Verdict: changes needed",
-    ];
-    return Effect.gen(function* () {
-      yield* play(world, reviewOf(world));
-      assert.strictEqual(world.states.get("WEB-1"), "Todo");
-      assert.deepStrictEqual(world.sent, []);
-      assert.include(world.comments.at(-1), "Autopilot stopped");
-    });
-  });
+  it.effect(
+    "stops after the last allowed round, leaves it in review for a person, and marks it",
+    () => {
+      const world = makeWorld({ "WEB-1": "In Review" });
+      world.labels = ["autopilot:done"];
+      world.comments = [
+        "Verdict: changes needed",
+        "Verdict: changes needed",
+        "Verdict: changes needed",
+      ];
+      return Effect.gen(function* () {
+        yield* play(world, reviewOf(world));
+        assert.strictEqual(world.states.get("WEB-1"), "In Review");
+        assert.deepStrictEqual(world.sent, []);
+        assert.include(world.comments.at(-1), "Autopilot stopped");
+        assert.include(world.labels, "review:stopped");
+      });
+    },
+  );
 
   it.effect("leaves a card somebody moved during the review where it is", () => {
     const world = makeWorld({ "WEB-1": "Done" });

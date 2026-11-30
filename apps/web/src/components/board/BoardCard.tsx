@@ -4,7 +4,7 @@ import {
   BOARD_PRIORITIES,
   BOARD_WORKFLOW,
   boardAutopilotOf,
-  boardReviewPassed,
+  boardReviewState,
   boardShipState,
   boardCycleOf,
   boardPriorityOf,
@@ -95,8 +95,8 @@ function BoardCardBody({
   const shipState = boardShipState(entry.labels);
   const shipBlocked = shipState === "blocked";
   // Only while it waits in review: the mark outlives the review once the card moves on.
-  const reviewPassed =
-    shipState === null && entry.state.name === "In Review" && boardReviewPassed(entry.labels);
+  const reviewState =
+    shipState === null && entry.state.name === "In Review" ? boardReviewState(entry.labels) : null;
   const tags = entry.labels.filter((label) => !isBoardFieldLabel(label.name));
   const presentation = priority === null ? null : BOARD_PRIORITY_PRESENTATION[priority];
   // Another tracker's card wears that tracker's mark where a board card shows its priority.
@@ -126,7 +126,15 @@ function BoardCardBody({
         {showProject ? <span className="truncate">· {entry.projectTitle}</span> : null}
       </span>
       <span className="line-clamp-3 text-sm text-foreground">{entry.title}</span>
-      {reviewPassed ? (
+      {reviewState === "stopped" ? (
+        <Badge size="sm" variant="warning" className="self-start">
+          <TriangleAlertIcon aria-hidden />
+          <T context="the board's automatic review gave up on this issue and waits for a person">
+            Autopilot stopped · needs you
+          </T>
+        </Badge>
+      ) : null}
+      {reviewState === "passed" ? (
         <Badge size="sm" variant="success" className="self-start">
           <ShieldCheckIcon aria-hidden />
           <T context="an AI review passed this work, and a person's review is next">

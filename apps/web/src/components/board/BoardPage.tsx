@@ -21,7 +21,7 @@ import {
   boardFixPrompt,
   boardReviewPrompt,
   boardReviewTitle,
-  boardReviewPassed,
+  boardReviewState,
   boardShipState,
   boardShipPrompt,
   withBoardField,
@@ -1100,7 +1100,17 @@ export function BoardPage() {
                 </>
               ) : canBoardReview(issue) ? (
                 <>
-                  {boardReviewPassed(issue.labels) ? (
+                  {boardReviewState(issue.labels) === "stopped" ? (
+                    <p className="flex w-full items-center gap-1.5 pb-1 text-xs text-warning-foreground">
+                      <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+                      <T>
+                        Autopilot stopped after the last allowed review asked for changes. Its
+                        latest fixes are not reviewed yet: review them with AI, approve, or request
+                        changes.
+                      </T>
+                    </p>
+                  ) : null}
+                  {boardReviewState(issue.labels) === "passed" ? (
                     <p className="flex w-full items-center gap-1.5 pb-1 text-xs text-success-foreground">
                       <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0" />
                       <T>The AI review passed. Yours is next: approve it or request changes.</T>

@@ -8,12 +8,13 @@ import {
   BOARD_REVIEW_MESSAGE_PREFIX,
   BOARD_REVIEW_CLEAR_LABEL,
   BOARD_REVIEW_PASSED_LABEL,
+  BOARD_REVIEW_STOPPED_LABEL,
   BOARD_REVIEW_STATE,
   BOARD_SHIP_BLOCKED_LABEL,
   BOARD_SHIP_PENDING_LABEL,
   BOARD_SHIP_MESSAGE_PREFIX,
   BOARD_SHIP_STOPPED_PREFIX,
-  boardReviewPassed,
+  boardReviewState,
   boardShipState,
   boardShipPrompt,
   BOARD_TRACKER_KIND,
@@ -227,7 +228,7 @@ const make = Effect.gen(function* () {
       const target = boardFlowTarget(signal, detail.state.name);
       if (target === null) continue;
       // A new round of work makes an earlier review's pass stale.
-      if (target === "In Progress") yield* markReviewPassed(reference, detail, false);
+      if (target === "In Progress") yield* markReview(reference, detail, null);
       yield* issues.setState({ ...reference, state: target });
       moved.push({ reference, detail, to: target });
     }
@@ -235,19 +236,24 @@ const make = Effect.gen(function* () {
   });
 
   /** Marks or clears an AI review's pass, writing only when that changes anything. */
-  const markReviewPassed = Effect.fn("BoardFlowReactor.markReviewPassed")(function* (
+  /** Records where AI review stands (passed, given up on, or neither), writing only on change. */
+  const markReview = Effect.fn("BoardFlowReactor.markReview")(function* (
     reference: IssueRef,
     detail: IssueDetail,
-    passed: boolean,
+    to: "passed" | "stopped" | null,
   ) {
     if (!isBoardIssueTracker(boardTracker)) return;
     const stored = yield* boardTracker.storedLabels(reference);
-    if (boardReviewPassed(stored.map((name) => ({ name }))) === passed) return;
+    if (boardReviewState(stored.map((name) => ({ name }))) === to) return;
     yield* issues.update({
       ...reference,
       labels: [
         ...detail.labels.map((label) => label.name),
-        passed ? BOARD_REVIEW_PASSED_LABEL : BOARD_REVIEW_CLEAR_LABEL,
+        to === "passed"
+          ? BOARD_REVIEW_PASSED_LABEL
+          : to === "stopped"
+            ? BOARD_REVIEW_STOPPED_LABEL
+            : BOARD_REVIEW_CLEAR_LABEL,
       ],
     });
   });
@@ -259,11 +265,16 @@ const make = Effect.gen(function* () {
     });
 
   /** Says on the issue why the board stopped carrying it, for whoever picks it up. */
-  const standDown = (reference: IssueRef) =>
-    issues.comment({
+  const standDown = Effect.fn("BoardFlowReactor.standDown")(function* (
+    reference: IssueRef,
+    detail: IssueDetail,
+  ) {
+    yield* issues.comment({
       ...reference,
       body: `Autopilot stopped: ${BOARD_AUTOPILOT_MAX_ROUNDS} reviews asked for changes and the work has not passed. A person needs to look at this.`,
     });
+    yield* markReview(reference, detail, "stopped");
+  });
 
   /**
    * Starts an independent reviewer on an autopilot issue that just reached review. It runs
@@ -276,7 +287,9 @@ const make = Effect.gen(function* () {
   ) {
     if ((yield* autopilotOf(issue.reference)) === null) return;
     const changes = reviewsOf(issue.detail).filter((review) => review.verdict === "changes");
-    if (changes.length >= BOARD_AUTOPILOT_MAX_ROUNDS) return yield* standDown(issue.reference);
+    if (changes.length >= BOARD_AUTOPILOT_MAX_ROUNDS) {
+      return yield* standDown(issue.reference, issue.detail);
+    }
     yield* threadLaunch.launch({
       // Named after the run it reviews, so a replayed event starts no second reviewer.
       commandId: CommandId.make(`board-review:${run.id}:${issue.reference.key}`),
@@ -331,7 +344,7 @@ const make = Effect.gen(function* () {
     const worker = threads.find(
       (thread) => thread.id !== reviewer.id && !isBoardReviewTitle(thread.title),
     );
-    yield* markReviewPassed(reference, detail, latest.verdict === "approve");
+    yield* markReview(reference, detail, latest.verdict === "approve" ? "passed" : null);
     if (latest.verdict === "approve") {
       if (autopilot !== "done") return;
       // Approval is not done until the work reaches the repository: the agent that did it ships
@@ -351,13 +364,14 @@ const make = Effect.gen(function* () {
     }
     // A person may have approved it while this review ran: shipping wins over the review.
     if ((yield* shipStateOf(reference)) !== null) return;
+    // Every round counts toward the limit, not only this review's. Out of rounds, the card stays
+    // in review for a person, marked so the board shows it is waiting on them.
+    const rounds = reviewsOf(detail).filter((review) => review.verdict === "changes").length;
+    if (autopilot !== null && rounds >= BOARD_AUTOPILOT_MAX_ROUNDS) {
+      return yield* standDown(reference, detail);
+    }
     yield* issues.setState({ ...reference, state: "Todo" });
     if (autopilot === null) return;
-    if (
-      reviews.filter((review) => review.verdict === "changes").length >= BOARD_AUTOPILOT_MAX_ROUNDS
-    ) {
-      return yield* standDown(reference);
-    }
     if (worker === undefined) return;
     yield* threadManagement.sendToThread({
       projectId: reviewer.projectId,
