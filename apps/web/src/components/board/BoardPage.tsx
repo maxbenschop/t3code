@@ -32,6 +32,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
+  ArrowDownUpIcon,
   BotIcon,
   CheckIcon,
   TriangleAlertIcon,
@@ -325,6 +326,7 @@ export function BoardPage() {
     entries,
     { query: search.q ?? "", cycle: search.cycle ?? null },
     activeMoves,
+    search.boardSort ?? "number",
   );
 
   const updateSearch = (patch: Partial<BoardSearch>) => {
@@ -937,6 +939,38 @@ export function BoardPage() {
                 </MenuPopup>
               </Menu>
             ) : null}
+            <Menu>
+              <MenuTrigger aria-label={gt("Sort the board")} render={<Button variant="outline" />}>
+                <ArrowDownUpIcon aria-hidden />
+                <span className="truncate">
+                  {search.boardSort === "priority"
+                    ? gt("Priority", { $context: "sort order, most pressing first" })
+                    : search.boardSort === "updated"
+                      ? gt("Recently updated")
+                      : gt("Number", { $context: "sort order, lowest issue number first" })}
+                </span>
+              </MenuTrigger>
+              <MenuPopup align="start">
+                <MenuRadioGroup
+                  value={search.boardSort ?? "number"}
+                  onValueChange={(next) =>
+                    updateSearch({
+                      boardSort: next === "priority" || next === "updated" ? next : undefined,
+                    })
+                  }
+                >
+                  <MenuRadioItem value="number" closeOnClick>
+                    <T context="sort order, lowest issue number first">Number, lowest first</T>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="priority" closeOnClick>
+                    <T context="sort order, most pressing first">Priority</T>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="updated" closeOnClick>
+                    <T>Recently updated</T>
+                  </MenuRadioItem>
+                </MenuRadioGroup>
+              </MenuPopup>
+            </Menu>
             <div className="min-w-0 flex-1" />
             <Menu>
               <MenuTrigger aria-label={gt("Board sources")} render={<Button variant="outline" />}>

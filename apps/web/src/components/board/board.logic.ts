@@ -161,10 +161,31 @@ const priorityRank = (entry: EnvironmentIssueEntry) => {
  * The workflow's columns with their cards, most pressing first and then most recently touched.
  * `moves` names the column a card was just dropped in, until the listing catches up.
  */
+/** How a column orders its cards. Absent from a board's view means `number`. */
+const BOARD_SORTS = ["number", "priority", "updated"] as const;
+export type BoardSort = (typeof BOARD_SORTS)[number];
+
+/** The number in an issue's key: `12` for `WEB-12` and for GitHub's `12`. */
+const issueNumber = (entry: EnvironmentIssueEntry): number => {
+  const digits = /(\d+)$/.exec(entry.key)?.[1];
+  return digits === undefined ? Number.MAX_SAFE_INTEGER : Number(digits);
+};
+
+const byNumber = (a: EnvironmentIssueEntry, b: EnvironmentIssueEntry) =>
+  issueNumber(a) - issueNumber(b) ||
+  a.displayKey.localeCompare(b.displayKey, undefined, { numeric: true });
+
+const COMPARE: Record<BoardSort, (a: EnvironmentIssueEntry, b: EnvironmentIssueEntry) => number> = {
+  number: byNumber,
+  priority: (a, b) => priorityRank(a) - priorityRank(b) || byNumber(a, b),
+  updated: (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || byNumber(a, b),
+};
+
 export function boardColumns(
   entries: ReadonlyArray<EnvironmentIssueEntry>,
   filter: BoardFilter,
   moves: ReadonlyMap<string, string>,
+  sort: BoardSort = "number",
 ): ReadonlyArray<BoardColumn> {
   const query = filter.query.trim().toLowerCase();
   const shown = entries.filter(
@@ -178,10 +199,7 @@ export function boardColumns(
     state,
     cards: shown
       .filter((entry) => (moves.get(boardCardId(entry)) ?? boardColumnOf(entry)) === state.name)
-      .toSorted(
-        (a, b) =>
-          priorityRank(a) - priorityRank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-      ),
+      .toSorted(COMPARE[sort]),
   }));
 }
 
@@ -276,6 +294,8 @@ export interface BoardSearch {
   readonly cycle?: string | undefined;
   /** Leaves other trackers' issues off the board. */
   readonly boardOnly?: true | undefined;
+  /** Absent is the default order, lowest number first. */
+  readonly boardSort?: Exclude<BoardSort, "number"> | undefined;
 }
 
 const text = (value: unknown): string | undefined => {
@@ -292,4 +312,6 @@ export const boardSearchFromUrl = (raw: Record<string, unknown>): BoardSearch =>
   q: text(raw.q),
   cycle: text(raw.cycle),
   boardOnly: raw.boardOnly === true || raw.boardOnly === "true" ? true : undefined,
+  boardSort:
+    raw.boardSort === "priority" || raw.boardSort === "updated" ? raw.boardSort : undefined,
 });

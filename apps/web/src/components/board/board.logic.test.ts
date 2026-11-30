@@ -64,17 +64,18 @@ describe("board", () => {
     issue(5, "Done", ["cycle:Sprint 9"]),
   ];
 
-  it("orders a column by priority, then by what was touched last", () => {
-    expect(cardKeys(boardColumns(entries, { query: "", cycle: null }, new Map()))).toEqual({
-      Todo: ["WEB-2", "WEB-1", "WEB-3", "WEB-4"],
-      Done: ["WEB-5"],
-    });
+  it("orders a column by lowest number, by priority, or by what was touched last", () => {
+    const order = (sort?: "number" | "priority" | "updated") =>
+      cardKeys(boardColumns(entries, { query: "", cycle: null }, new Map(), sort)).Todo;
+    expect(order()).toEqual(["WEB-1", "WEB-2", "WEB-3", "WEB-4"]);
+    expect(order("priority")).toEqual(["WEB-2", "WEB-1", "WEB-3", "WEB-4"]);
+    expect(order("updated")).toEqual(["WEB-3", "WEB-1", "WEB-2", "WEB-4"]);
   });
 
   it("shows a dropped card in its new column before the listing catches up", () => {
     const moves = new Map([[boardCardId(entries[3]!), "In Progress"]]);
     expect(cardKeys(boardColumns(entries, { query: "", cycle: null }, moves))).toEqual({
-      Todo: ["WEB-2", "WEB-1", "WEB-3"],
+      Todo: ["WEB-1", "WEB-2", "WEB-3"],
       "In Progress": ["WEB-4"],
       Done: ["WEB-5"],
     });
