@@ -22,7 +22,7 @@ import {
   boardReviewPrompt,
   boardReviewTitle,
   boardReviewPassed,
-  boardShipBlocked,
+  boardShipState,
   boardShipPrompt,
   withBoardField,
   type BoardPriority,
@@ -612,6 +612,25 @@ export function BoardPage() {
       });
     }
     const copiedFrom = entry === picked ? undefined : picked.url;
+    // An issue that already has an agent goes back to it: it has the branch, the worktree and
+    // every earlier round, and a second agent on the same issue would redo or undo its work.
+    const told =
+      entry === picked
+        ? await tellWorker(entry, boardHandOffPrompt({ ...entry, copiedFrom }))
+        : null;
+    if (told !== null) {
+      release();
+      if (told._tag === "Failure") {
+        report(m(msg("The agent could not be told")), squashAtomCommandFailure(told));
+        return;
+      }
+      toastManager.add({
+        type: "success",
+        title: gt("Handed {key} back to its agent", { key: entry.displayKey }),
+      });
+      refreshIssueLists(entry.environmentId);
+      return;
+    }
     const result = await launch(entry, plan, {
       title: boardHandOffTitle(entry),
       text: boardHandOffPrompt({ ...entry, copiedFrom }),
@@ -1041,7 +1060,20 @@ export function BoardPage() {
           entries={entries}
           renderActions={(issue) => (
             <>
-              {canBoardReview(issue) && boardShipBlocked(issue.labels) ? (
+              {canBoardReview(issue) && boardShipState(issue.labels) === "pending" ? (
+                <>
+                  <p className="flex w-full items-center gap-1.5 pb-1 text-xs text-info-foreground">
+                    <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0" />
+                    <T>
+                      Approved. Its agent is shipping it: pushing, waiting for checks and merging.
+                    </T>
+                  </p>
+                  <Button size="xs" variant="outline" onClick={() => void markShipped(issue)}>
+                    <CheckIcon aria-hidden />
+                    <T context="button, closes approved work whose shipping stopped">Mark done</T>
+                  </Button>
+                </>
+              ) : canBoardReview(issue) && boardShipState(issue.labels) === "blocked" ? (
                 <>
                   <p className="flex w-full items-center gap-1.5 pb-1 text-xs text-destructive-foreground">
                     <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />

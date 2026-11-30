@@ -2,6 +2,7 @@ import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
 import {
   BOARD_DEFAULT_STATE,
+  BOARD_REVIEW_STATE,
   BOARD_PRIORITIES,
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
@@ -9,7 +10,6 @@ import {
   boardImportLabel,
   boardPriorityOf,
   threadIssueKeyOf,
-  type BoardStateName,
   type EnvironmentId,
   type IssueListResult,
   type IssueScopeRef,
@@ -71,8 +71,6 @@ export function canBoardReview(entry: Pick<EnvironmentIssueEntry, "tracker" | "s
 export function isBoardEntry(entry: Pick<EnvironmentIssueEntry, "tracker">): boolean {
   return entry.tracker === BOARD_TRACKER_KIND;
 }
-
-const BOARD_REVIEW_STATE: BoardStateName = "In Review";
 
 const projectLabelKey = (entry: EnvironmentIssueEntry, label: string) =>
   `${entry.environmentId}\u0000${entry.projectId}\u0000${label}`;

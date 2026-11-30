@@ -8,12 +8,13 @@ import {
   BOARD_REVIEW_MESSAGE_PREFIX,
   BOARD_REVIEW_CLEAR_LABEL,
   BOARD_REVIEW_PASSED_LABEL,
+  BOARD_REVIEW_STATE,
   BOARD_SHIP_BLOCKED_LABEL,
-  BOARD_SHIP_CLEAR_LABEL,
+  BOARD_SHIP_PENDING_LABEL,
   BOARD_SHIP_MESSAGE_PREFIX,
   BOARD_SHIP_STOPPED_PREFIX,
   boardReviewPassed,
-  boardShipBlocked,
+  boardShipState,
   boardShipPrompt,
   BOARD_TRACKER_KIND,
   boardAutopilotOf,
@@ -80,6 +81,7 @@ export function boardKeysIn(text: string): ReadonlyArray<string> {
 const MAX_LINKED_PER_MESSAGE = 5;
 /** Enough of an agent's account for a person to act on; the thread keeps the rest. */
 const SHIP_REASON_LIMIT = 4_000;
+const ENDED_RUNS_KEPT = 2_000;
 
 /** A run that will do no more work, however it ended. */
 const isOver = (status: OrchestrationV2Run["status"]): boolean =>
@@ -125,6 +127,91 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
 
+  const messageText = (threadId: ThreadId, messageId: MessageId) =>
+    projections
+      .getThreadRecords(threadId, ["messages"], { messageIds: [messageId] })
+      .pipe(Effect.map(({ messages }) => messages.map((message) => message.text).join("\n")));
+
+  /**
+   * Whether the thread has a pull request merged for this round of the issue: one merged after
+   * the issue was last reopened. A pull request that merged before a reopen shipped older work.
+   */
+  const mergedThisRound = (thread: OrchestrationV2AppThread, detail: IssueDetail): boolean => {
+    const reopened = detail.events
+      .filter((issueEvent) => issueEvent.kind === "reopened")
+      .map((issueEvent) => issueEvent.createdAt)
+      .toSorted()
+      .at(-1);
+    return (thread.pullRequests ?? []).some(
+      (link) =>
+        link.snapshot?.state === "merged" &&
+        (reopened === undefined ||
+          (link.snapshot.mergedAt != null && link.snapshot.mergedAt > reopened)),
+    );
+  };
+
+  /** Closes the thread's board issues whose work merged this round. */
+  const closeMerged = Effect.fn("BoardFlowReactor.closeMerged")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    for (const link of boardLinks(thread)) {
+      const reference = referenceOf(link);
+      const detail = yield* issues.detail({ ...reference, refresh: true });
+      if (detail.state.category === "closed" || !mergedThisRound(thread, detail)) continue;
+      yield* issues.setState({ ...reference, state: "Done" });
+    }
+  });
+
+  /** Where shipping an issue's approved work stands, read from the board's own labels. */
+  const shipStateOf = (reference: IssueRef) =>
+    isBoardIssueTracker(boardTracker)
+      ? boardTracker
+          .storedLabels(reference)
+          .pipe(Effect.map((labels) => boardShipState(labels.map((name) => ({ name })))))
+      : Effect.succeed(null);
+
+  /** Records where shipping stands, writing only when that changes anything. */
+  const markShip = Effect.fn("BoardFlowReactor.markShip")(function* (
+    reference: IssueRef,
+    detail: IssueDetail,
+    to: "pending" | "blocked",
+  ) {
+    // Only a card in review is shipping; one moved on sheds the mark and must not regain it.
+    if (detail.state.name !== BOARD_REVIEW_STATE) return;
+    if ((yield* shipStateOf(reference)) === to) return;
+    yield* issues.update({
+      ...reference,
+      labels: [
+        ...detail.labels.map((label) => label.name),
+        to === "pending" ? BOARD_SHIP_PENDING_LABEL : BOARD_SHIP_BLOCKED_LABEL,
+      ],
+    });
+  });
+
+  /**
+   * A person approved the work while an AI review of it still ran. That review no longer
+   * decides anything, and it would read the repository while the agent rebases and merges in it.
+   */
+  const stopReviewers = Effect.fn("BoardFlowReactor.stopReviewers")(function* (
+    worker: OrchestrationV2AppThread,
+    key: string,
+    shipRunId: string,
+  ) {
+    const threads = yield* projections.listActiveThreads(worker.projectId);
+    for (const reviewer of threads) {
+      if (!isBoardReviewTitle(reviewer.title)) continue;
+      if (boardKeysIn(reviewer.title.split(":", 1)[0] ?? "")[0] !== key) continue;
+      yield* threadManagement
+        .interruptThread({
+          projectId: worker.projectId,
+          commandId: CommandId.make(`board-stop-review:${shipRunId}:${reviewer.id}`),
+          threadId: reviewer.id,
+          reason: "The work was approved and is shipping.",
+        })
+        .pipe(Effect.ignore);
+    }
+  });
+
   /** Moves the thread's board issues, and answers with the ones it moved and where to. */
   const advance = Effect.fn("BoardFlowReactor.advance")(function* (
     thread: OrchestrationV2AppThread,
@@ -134,6 +221,8 @@ const make = Effect.gen(function* () {
     for (const link of boardLinks(thread)) {
       const reference = referenceOf(link);
       // The board is a local read; skipping the shared copy means a drag a moment ago counts.
+      // Shipping approved work is not a round of work: its card waits in review until it ships.
+      if (signal !== "closed" && (yield* shipStateOf(reference)) !== null) continue;
       const detail = yield* issues.detail({ ...reference, refresh: true });
       const target = boardFlowTarget(signal, detail.state.name);
       if (target === null) continue;
@@ -227,13 +316,21 @@ const make = Effect.gen(function* () {
     if (scope.tracker !== BOARD_TRACKER_KIND) return;
     const reference = { ...scope, key };
     const detail = yield* issues.detail({ ...reference, refresh: true });
-    const reviews = reviewsOf(detail).toSorted((a, b) => a.at.localeCompare(b.at));
+    // Only this review's verdict counts: a reviewer that posted none leaves the card as it is.
+    const since = DateTime.formatIso(run.requestedAt);
+    const reviews = reviewsOf(detail)
+      .filter((review) => review.at >= since)
+      .toSorted((a, b) => a.at.localeCompare(b.at));
     const latest = reviews.at(-1);
-    // Only a card still waiting on this review is placed: one a person moved meanwhile stays.
-    if (latest === undefined || detail.state.name !== "In Review") return;
+    // Only a card still waiting on this review is placed: one a person moved meanwhile stays,
+    // and so does one a person approved while the review ran, which is shipping now.
+    if (latest === undefined || detail.state.name !== BOARD_REVIEW_STATE) return;
+    if ((yield* shipStateOf(reference)) !== null) return;
     const autopilot = yield* autopilotOf(reference);
     const { threads } = yield* threadIssues.linkedThreads(reference);
-    const worker = threads.find((thread) => thread.id !== reviewer.id);
+    const worker = threads.find(
+      (thread) => thread.id !== reviewer.id && !isBoardReviewTitle(thread.title),
+    );
     yield* markReviewPassed(reference, detail, latest.verdict === "approve");
     if (latest.verdict === "approve") {
       if (autopilot !== "done") return;
@@ -252,6 +349,8 @@ const make = Effect.gen(function* () {
         creationSource: "server",
       });
     }
+    // A person may have approved it while this review ran: shipping wins over the review.
+    if ((yield* shipStateOf(reference)) !== null) return;
     yield* issues.setState({ ...reference, state: "Todo" });
     if (autopilot === null) return;
     if (
@@ -274,31 +373,27 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Checks that a ship run got its issue to Done. One that stopped short is marked, with the
-   * agent's own account of why, so the board can show it and offer to try again.
+   * After a run on a thread that is shipping approved work: done is done, an agent watching its
+   * pull request for checks is still shipping, and anything else stopped short. A stop is marked
+   * with the agent's own account of why, so the board can show it and offer to try again.
    */
   const afterShip = Effect.fn("BoardFlowReactor.afterShip")(function* (
-    threadId: ThreadId,
+    thread: OrchestrationV2AppThread,
     run: OrchestrationV2Run,
-    key: string,
+    reference: IssueRef,
   ) {
-    const thread = yield* projections.findThread(threadId);
-    if (thread === null) return;
-    const scope = yield* issues.projectScope(thread.projectId, { key });
-    if (scope.tracker !== BOARD_TRACKER_KIND) return;
-    const reference = { ...scope, key };
     const detail = yield* issues.detail({ ...reference, refresh: true });
-    const shipped = detail.state.name === "Done" || detail.state.name === "Canceled";
-    const marked = isBoardIssueTracker(boardTracker)
-      ? boardShipBlocked((yield* boardTracker.storedLabels(reference)).map((name) => ({ name })))
-      : false;
-    const labels = detail.labels.map((label) => label.name);
-    if (shipped) {
-      if (marked)
-        yield* issues.update({ ...reference, labels: [...labels, BOARD_SHIP_CLEAR_LABEL] });
-      return;
+    if (detail.state.category === "closed") return;
+    // Merged but not marked done, by an agent that forgot to or before the sync caught up.
+    if (mergedThisRound(thread, detail)) {
+      return yield* issues.setState({ ...reference, state: "Done" });
     }
-    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+    const waiting = (thread.pullRequests ?? []).some(
+      (link) => link.watch !== undefined && link.snapshot?.state === "open",
+    );
+    if (waiting && run.status === "completed") return;
+    if ((yield* shipStateOf(reference)) === "blocked") return;
+    const { messages } = yield* projections.getThreadRecords(thread.id, ["messages"], {
       messageRunIds: [run.id],
       messageRoles: ["assistant"],
     });
@@ -310,8 +405,7 @@ const make = Effect.gen(function* () {
           : said.slice(0, SHIP_REASON_LIMIT)
         : `The agent's run ended (${run.status}) before it finished.`;
     yield* issues.comment({ ...reference, body: `${BOARD_SHIP_STOPPED_PREFIX}${why}` });
-    if (!marked)
-      yield* issues.update({ ...reference, labels: [...labels, BOARD_SHIP_BLOCKED_LABEL] });
+    yield* markShip(reference, detail, "blocked");
   });
 
   /** Links the board issues the run's message names, in the thread's own project. */
@@ -319,19 +413,13 @@ const make = Effect.gen(function* () {
     thread: OrchestrationV2AppThread,
     messageId: MessageId,
   ) {
-    const { messages } = yield* projections.getThreadRecords(thread.id, ["messages"], {
-      messageIds: [messageId],
-    });
-    const text = messages.map((message) => message.text).join("\n");
-    if (text.startsWith(BOARD_REVIEW_MESSAGE_PREFIX)) return null;
-    const keys = boardKeysIn(text);
-    // A ship message names its issue first, in its opening line.
-    const shipped = text.startsWith(BOARD_SHIP_MESSAGE_PREFIX)
-      ? (boardKeysIn(text.split("\n", 1)[0] ?? "")[0] ?? null)
-      : null;
-    if (keys.length === 0) return shipped;
+    const text = yield* messageText(thread.id, messageId);
+    if (text.startsWith(BOARD_REVIEW_MESSAGE_PREFIX)) return;
+    // Only what a thread opens with makes it the issue's: a key mentioned in passing does not.
+    const keys = boardKeysIn(text.split("\n", 1)[0] ?? "");
+    if (keys.length === 0) return;
     const scope = yield* issues.projectScope(thread.projectId);
-    if (scope.tracker !== BOARD_TRACKER_KIND) return shipped;
+    if (scope.tracker !== BOARD_TRACKER_KIND) return;
     const own = keys
       .filter((key) => key.startsWith(`${scope.scope.toUpperCase()}-`))
       .slice(0, MAX_LINKED_PER_MESSAGE);
@@ -349,22 +437,40 @@ const make = Effect.gen(function* () {
         source: "agent",
       });
     }
-    return shipped;
+  });
+
+  /** The issue a run ships, when the message that started it is a ship message. */
+  const shippedBy = Effect.fn("BoardFlowReactor.shippedBy")(function* (
+    thread: OrchestrationV2AppThread,
+    run: OrchestrationV2Run,
+  ) {
+    const text = yield* messageText(thread.id, run.userMessageId);
+    if (!text.startsWith(BOARD_SHIP_MESSAGE_PREFIX)) return null;
+    const key = boardKeysIn(text.split("\n", 1)[0] ?? "")[0];
+    if (key === undefined) return null;
+    const scope = yield* issues.projectScope(thread.projectId, { key });
+    return scope.tracker === BOARD_TRACKER_KIND ? { ...scope, key } : null;
   });
 
   // Threads whose run is under way. A run reports itself running many times over; only the first
   // moves anything, so a card somebody drags back mid-run stays where they put it.
   const working = new Set<ThreadId>();
-  /** Threads whose run under way ships approved work, and the issue it ships. */
-  const shipping = new Map<ThreadId, string>();
+  // A run can report its end more than once; each end is acted on once.
+  const ended = new Set<string>();
+  const firstEnd = (runId: string) => {
+    if (ended.has(runId)) return false;
+    ended.add(runId);
+    if (ended.size > ENDED_RUNS_KEPT) ended.delete(ended.values().next().value!);
+    return true;
+  };
 
   const handle: BoardFlowReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "run.created") {
+        if (event.payload.ordinal !== 1) return;
         const thread = yield* projections.findThread(event.threadId);
         if (thread === null) return;
-        const shipped = yield* linkNamed(thread, event.payload.userMessageId);
-        if (shipped !== null) shipping.set(event.threadId, shipped);
+        yield* linkNamed(thread, event.payload.userMessageId);
         return;
       }
       if (event.type === "run.updated") {
@@ -372,24 +478,37 @@ const make = Effect.gen(function* () {
         if (status === "running") {
           if (working.has(event.threadId)) return;
           working.add(event.threadId);
-          if (shipping.has(event.threadId)) return;
           const thread = yield* projections.findThread(event.threadId);
-          if (thread !== null) yield* advance(thread, "working");
+          if (thread === null) return;
+          // Marked when the ship run starts, not when it is queued behind other work, and on
+          // the issue rather than in memory, so a restart mid-ship still knows.
+          const shipping = yield* shippedBy(thread, event.payload);
+          if (shipping !== null) {
+            const detail = yield* issues.detail({ ...shipping, refresh: true });
+            yield* markShip(shipping, detail, "pending");
+            yield* stopReviewers(thread, shipping.key, event.payload.id);
+          }
+          yield* advance(thread, "working");
           return;
         }
         if (!isOver(status)) return;
         working.delete(event.threadId);
-        // Shipping approved work closes the issue itself; its run is not a round of work.
-        const shipped = shipping.get(event.threadId);
-        if (shipped !== undefined) {
-          shipping.delete(event.threadId);
-          return yield* afterShip(event.threadId, event.payload, shipped);
-        }
-        if (status !== "completed") return;
+        if (!firstEnd(event.payload.id)) return;
         const thread = yield* projections.findThread(event.threadId);
         if (thread === null) return;
-        if (isBoardReviewTitle(thread.title)) return yield* afterReview(thread, event.payload);
-        if (boardLinks(thread).length === 0) return;
+        if (isBoardReviewTitle(thread.title)) {
+          if (status === "completed") yield* afterReview(thread, event.payload);
+          return;
+        }
+        const links = boardLinks(thread);
+        if (links.length === 0) return;
+        const work: Array<ThreadIssueLink> = [];
+        for (const link of links) {
+          if ((yield* shipStateOf(referenceOf(link))) === "pending") {
+            yield* afterShip(thread, event.payload, referenceOf(link));
+          } else work.push(link);
+        }
+        if (status !== "completed" || work.length === 0) return;
         // An agent that stopped to ask something has not handed its work over.
         const { runtimeRequests } = yield* projections.getThreadRecords(event.threadId, [
           "runtimeRequests",
@@ -402,11 +521,12 @@ const make = Effect.gen(function* () {
         // An agent that moved its own card to review before its run ended still gets reviewed,
         // unless a review has already looked at this round of work.
         const since = DateTime.formatIso(event.payload.requestedAt);
-        for (const link of boardLinks(thread)) {
+        for (const link of work) {
           if (moved.some((issue) => issue.reference.key === link.key)) continue;
           const reference = referenceOf(link);
+          if ((yield* shipStateOf(reference)) !== null) continue;
           const detail = yield* issues.detail({ ...reference, refresh: true });
-          if (detail.state.name !== "In Review") continue;
+          if (detail.state.name !== BOARD_REVIEW_STATE) continue;
           if (reviewsOf(detail).some((review) => review.at >= since)) continue;
           yield* reviewOnAutopilot(thread, event.payload, { reference, detail });
         }
@@ -424,10 +544,7 @@ const make = Effect.gen(function* () {
         return;
       }
       if (event.type === "thread.pull-request-synced") {
-        const merged = (event.payload.pullRequests ?? []).some(
-          (link) => link.snapshot?.state === "merged",
-        );
-        if (merged) yield* advance(event.payload, "closed");
+        yield* closeMerged(event.payload);
       }
     },
     Effect.catchCause((cause) => Effect.logWarning("moving a board issue failed", { cause })),

@@ -14,7 +14,9 @@ import {
   BOARD_PRIORITY_COLORS,
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
+  BOARD_REVIEW_STATE,
   boardInternalLabelKind,
+  boardLabelsLeavingReview,
   boardLabelsToStore,
   boardPriorityLabel,
   boardPriorityOf,
@@ -126,7 +128,12 @@ function issueUrl(scope: string, number: number): string {
   return `t3code://board/${encodeURIComponent(scope)}/${number}`;
 }
 
-function toSummary(row: BoardIssueStore.BoardIssueRow): TrackerIssueSummary {
+function toSummary(stored: BoardIssueStore.BoardIssueRow): TrackerIssueSummary {
+  // Marks written before cards shed them on leaving review stay hidden once a card has left.
+  const row =
+    stored.state === BOARD_REVIEW_STATE
+      ? stored
+      : { ...stored, labels: boardLabelsLeavingReview(stored.labels) };
   const key = displayKey(row.scope, row.number);
   return {
     key: TrimmedNonEmptyString.make(key),
@@ -413,11 +420,17 @@ export const make = Effect.gen(function* () {
       const at = yield* now;
       const wasClosed = row.closedAt !== null;
       const isClosed = wanted.category === "closed";
+      const labels =
+        wanted.name === BOARD_REVIEW_STATE ? row.labels : boardLabelsLeavingReview(row.labels);
       yield* store
         .update({
           scope: row.scope,
           number: row.number,
-          patch: { state: wanted.name, closedAt: isClosed ? (row.closedAt ?? at) : null },
+          patch: {
+            state: wanted.name,
+            closedAt: isClosed ? (row.closedAt ?? at) : null,
+            ...(labels.length === row.labels.length ? {} : { labels }),
+          },
           events: [
             wasClosed === isClosed
               ? { kind: "state-changed", detail: wanted.name }

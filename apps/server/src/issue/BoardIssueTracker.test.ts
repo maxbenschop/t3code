@@ -122,4 +122,54 @@ describe("BoardIssueTracker", () => {
       ]);
     }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("sheds shipping and review marks once a card leaves review", () =>
+    Effect.gen(function* () {
+      const board = yield* BoardIssueTracker.make;
+      const scope = (yield* board.scopeFor({ id: "project-1", title: "Web" })) ?? "";
+      yield* board.create!({
+        cwd: "/repo",
+        host: "board",
+        scope,
+        title: "Ship it",
+        body: "",
+        labels: ["bug", "autopilot:review", "ship:pending", "review:passed"],
+        assignees: [],
+      });
+      const stored = () => board.storedLabels(target(scope, "WEB-1"));
+      yield* board.setState!({ ...target(scope, "WEB-1"), state: "In Review" });
+      expect(yield* stored()).toEqual(["bug", "autopilot:review", "ship:pending", "review:passed"]);
+      yield* board.setState!({ ...target(scope, "WEB-1"), state: "Done" });
+      expect(yield* stored()).toEqual(["bug", "autopilot:review"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("never lists a review-only mark on a card that has left review", () =>
+    Effect.gen(function* () {
+      const store = yield* BoardIssueStore.BoardIssueStore;
+      const board = yield* BoardIssueTracker.make;
+      const scope = (yield* board.scopeFor({ id: "project-1", title: "Web" })) ?? "";
+      const number = yield* store.create({
+        scope,
+        title: "Merged before marks were shed",
+        body: "",
+        state: "Done",
+        author: "max",
+        labels: ["bug", "ship:blocked"],
+        assignees: [],
+        at: "2026-11-30T14:00:00.000Z",
+      });
+      expect(number._tag).toBe("Some");
+      const page = yield* board.listIssues({
+        cwd: "/repo",
+        host: "board",
+        scope,
+        involvement: "all",
+        state: "all",
+        limit: 10,
+        sort: "created",
+      });
+      expect(page.items[0]?.labels.map((label) => label.name)).toEqual(["bug"]);
+    }).pipe(Effect.provide(layer)),
+  );
 });

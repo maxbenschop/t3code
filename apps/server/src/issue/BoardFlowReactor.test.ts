@@ -1,5 +1,6 @@
 import {
   BOARD_TRACKER_KIND,
+  boardLabelsLeavingReview,
   boardLabelsToStore,
   MessageId,
   ProjectId,
@@ -46,6 +47,14 @@ interface World {
   title: string;
   launched: Array<{ title: string; text: string }>;
   sent: Array<{ threadId: string; text: string }>;
+  /** The thread's linked pull requests, as the server reports them. */
+  pullRequests: ReadonlyArray<object>;
+  /** Which run the next run events belong to. */
+  runId: string;
+  activeThreads: ReadonlyArray<{ id: string; title: string }>;
+  interrupted: Array<string>;
+  /** When the issue was last reopened, if it was. */
+  reopenedAt: string | null;
 }
 
 const makeWorld = (states: Record<string, string>, linked: ReadonlyArray<string> = []): World => ({
@@ -58,6 +67,11 @@ const makeWorld = (states: Record<string, string>, linked: ReadonlyArray<string>
   title: "WEB-1: the header",
   launched: [],
   sent: [],
+  pullRequests: [],
+  runId: "run-1",
+  activeThreads: [],
+  interrupted: [],
+  reopenedAt: null,
 });
 
 const threadOf = (world: World): OrchestrationV2AppThread =>
@@ -67,6 +81,7 @@ const threadOf = (world: World): OrchestrationV2AppThread =>
     title: world.title,
     worktreePath: null,
     issues: world.links,
+    pullRequests: world.pullRequests,
   }) as never;
 
 const layerFor = (world: World) =>
@@ -77,6 +92,7 @@ const layerFor = (world: World) =>
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         findThread: () => Effect.succeed(threadOf(world)),
+        listActiveThreads: () => Effect.succeed(world.activeThreads as never),
         getThreadRecords: () =>
           Effect.succeed({
             messages: [{ text: world.message }],
@@ -90,7 +106,14 @@ const layerFor = (world: World) =>
           Effect.succeed({
             title: "the header",
             displayKey: input.key,
-            state: { name: world.states.get(input.key) },
+            state: {
+              name: world.states.get(input.key),
+              category: ["Done", "Canceled"].includes(world.states.get(input.key) ?? "")
+                ? "closed"
+                : "open",
+            },
+            events:
+              world.reopenedAt === null ? [] : [{ kind: "reopened", createdAt: world.reopenedAt }],
             labels: [],
             comments: world.comments.map((body, index) => ({
               body,
@@ -98,7 +121,12 @@ const layerFor = (world: World) =>
             })),
           } as never as IssueDetail),
         comment: (input) => Effect.sync(() => void world.comments.push(input.body)),
-        setState: (input) => Effect.sync(() => void world.states.set(input.key, input.state)),
+        // As the board does: leaving review sheds the marks that belong to it.
+        setState: (input) =>
+          Effect.sync(() => {
+            world.states.set(input.key, input.state);
+            if (input.state !== "In Review") world.labels = boardLabelsLeavingReview(world.labels);
+          }),
         update: (input) =>
           Effect.sync(() => {
             world.labels = boardLabelsToStore(world.labels, input.labels ?? []);
@@ -141,6 +169,11 @@ const layerFor = (world: World) =>
     ),
     Layer.provide(
       Layer.mock(ThreadManagementService.ThreadManagementService)({
+        interruptThread: (input) =>
+          Effect.sync(() => {
+            world.interrupted.push(input.threadId);
+            return { type: "no_active_run" } as const;
+          }),
         sendToThread: (input) =>
           Effect.sync(() => {
             world.sent.push({ threadId: input.threadId, text: input.text });
@@ -151,12 +184,24 @@ const layerFor = (world: World) =>
   );
 
 const RUN_REQUESTED_AT = DateTime.makeUnsafe("2026-11-28T09:00:00.000Z");
+let currentRunId = "run-1";
+/** Later run events belong to a new run, as a second turn on the same thread does. */
+const nextRun = (world: World) => () => {
+  world.runId = `run-${Number(world.runId.slice(4)) + 1}`;
+  currentRunId = world.runId;
+};
 
 const run = (type: "run.created" | "run.updated", status: string): OrchestrationV2DomainEvent =>
   ({
     type,
     threadId: THREAD_ID,
-    payload: { status, userMessageId: MESSAGE_ID, requestedAt: RUN_REQUESTED_AT },
+    payload: {
+      id: currentRunId,
+      ordinal: Number(currentRunId.slice(4)),
+      status,
+      userMessageId: MESSAGE_ID,
+      requestedAt: RUN_REQUESTED_AT,
+    },
   }) as never;
 
 const threadEvent = (type: string, world: World, extra: object = {}): OrchestrationV2DomainEvent =>
@@ -433,38 +478,162 @@ describe("BoardFlowReactor", () => {
     "marks shipping that stopped short, with the agent's reason, and clears it once shipped",
     () => {
       const world = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
-      world.labels = ["autopilot:done"];
+      world.labels = ["autopilot:review"];
       world.message = "Approved: ship WEB-1. It was reviewed and approved.";
-      const ship = (outcome: () => void) => [
-        run("run.created", "queued"),
-        run("run.updated", "running"),
-        outcome,
-        run("run.updated", "completed"),
-      ];
       return Effect.gen(function* () {
-        yield* play(
-          world,
-          ship(() => {
+        yield* play(world, [
+          run("run.created", "queued"),
+          run("run.updated", "running"),
+          () => assert.include(world.labels, "ship:pending"),
+          () => {
             world.message = "The merge is blocked: main has a conflict in src/app.ts.";
-          }),
-        );
+          },
+          run("run.updated", "completed"),
+        ]);
         assert.strictEqual(world.states.get("WEB-1"), "In Review");
         assert.deepStrictEqual(world.launched, []);
         assert.include(world.labels, "ship:blocked");
+        assert.notInclude(world.labels, "ship:pending");
         assert.strictEqual(
           world.comments.at(-1),
           "Shipping stopped: The merge is blocked: main has a conflict in src/app.ts.",
         );
 
-        world.message = "Approved: ship WEB-1. It was reviewed and approved.";
-        yield* play(
-          world,
-          ship(() => world.states.set("WEB-1", "Done")),
-        );
-        assert.notInclude(world.labels, "ship:blocked");
-        assert.include(world.labels, "autopilot:done");
+        world.message = "Approved: ship WEB-1. Shipping stopped last time.";
+        yield* play(world, [
+          nextRun(world),
+          run("run.created", "queued"),
+          run("run.updated", "running"),
+          () => assert.include(world.labels, "ship:pending"),
+          () => world.states.set("WEB-1", "Done"),
+          run("run.updated", "completed"),
+        ]);
         assert.strictEqual(world.comments.length, 1);
+        assert.include(world.labels, "autopilot:review");
       });
     },
   );
+
+  it.effect(
+    "keeps shipping while its agent waits on checks, across a restart, until it merges",
+    () => {
+      const world = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+      world.labels = ["autopilot:review"];
+      world.message = "Approved: ship WEB-1. It was reviewed and approved.";
+      world.pullRequests = [{ watch: {}, snapshot: { state: "open" } }];
+      return Effect.gen(function* () {
+        yield* play(world, [
+          run("run.created", "queued"),
+          run("run.updated", "running"),
+          () => {
+            world.message =
+              "PR #41 is waiting on CI. I'm watching it and will merge once it passes.";
+          },
+          run("run.updated", "completed"),
+          // The same end reported again must not be taken for a new round of work.
+          run("run.updated", "completed"),
+        ]);
+        assert.include(world.labels, "ship:pending");
+        assert.deepStrictEqual(world.comments, []);
+        assert.deepStrictEqual(world.launched, []);
+        assert.strictEqual(world.states.get("WEB-1"), "In Review");
+
+        // A new reactor, as after a restart: the checks pass and wake the agent, which merges.
+        world.message = "Update on pull request #41: all checks passed.";
+        yield* play(world, [
+          nextRun(world),
+          run("run.created", "queued"),
+          run("run.updated", "running"),
+          () => {
+            world.pullRequests = [{ snapshot: { state: "merged" } }];
+          },
+          threadEvent("thread.pull-request-synced", world, {
+            pullRequests: [{ snapshot: { state: "merged" } }],
+          }),
+          run("run.updated", "completed"),
+        ]);
+        assert.strictEqual(world.states.get("WEB-1"), "Done");
+        assert.notInclude(world.labels, "ship:pending");
+        assert.deepStrictEqual(world.launched, []);
+        assert.deepStrictEqual(world.comments, []);
+      });
+    },
+  );
+
+  it.effect("stops the AI review of work a person approved while it ran", () => {
+    const world = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+    world.message = "Approved: ship WEB-1. It was reviewed and approved.";
+    world.activeThreads = [
+      { id: "review-web-1", title: "Review WEB-1: the header" },
+      { id: "review-web-10", title: "Review WEB-10: another" },
+      { id: "worker", title: "WEB-1: the header" },
+    ];
+    return Effect.gen(function* () {
+      yield* play(world, [run("run.created", "queued"), run("run.updated", "running")]);
+      assert.deepStrictEqual(world.interrupted, ["review-web-1"]);
+    });
+  });
+
+  it.effect("marks shipping only once the ship run starts, not while it waits in the queue", () => {
+    const world = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+    world.message = "Approved: ship WEB-1. It was reviewed and approved.";
+    return Effect.gen(function* () {
+      yield* play(world, [run("run.created", "queued")]);
+      assert.notInclude(world.labels, "ship:pending");
+    });
+  });
+
+  it.effect("ignores a pull request that merged before the issue was reopened", () => {
+    const merged = {
+      pullRequests: [{ snapshot: { state: "merged", mergedAt: "2026-11-28T08:00:00.000Z" } }],
+    };
+    const fresh = makeWorld({ "WEB-1": "In Progress" }, ["WEB-1"]);
+    const reopened = makeWorld({ "WEB-1": "In Progress" }, ["WEB-1"]);
+    reopened.reopenedAt = "2026-11-28T09:00:00.000Z";
+    return Effect.gen(function* () {
+      yield* play(fresh, [threadEvent("thread.pull-request-synced", fresh, merged)]);
+      assert.strictEqual(fresh.states.get("WEB-1"), "Done");
+      yield* play(reopened, [threadEvent("thread.pull-request-synced", reopened, merged)]);
+      assert.strictEqual(reopened.states.get("WEB-1"), "In Progress");
+    });
+  });
+
+  it.effect(
+    "links a thread to the issue its opening message names, and to nothing it mentions later",
+    () => {
+      const later = makeWorld({ "WEB-1": "Todo" });
+      later.message = "WEB-1 needs a look";
+      later.runId = "run-2";
+      return Effect.gen(function* () {
+        yield* play(later, [run("run.created", "queued")]);
+        assert.deepStrictEqual(later.links, []);
+      });
+    },
+  );
+
+  it.effect("acts on a run's end once, however often it is reported", () => {
+    const world = makeWorld({ "WEB-1": "In Progress" }, ["WEB-1"]);
+    world.labels = ["autopilot:review"];
+    return Effect.gen(function* () {
+      yield* play(world, [
+        run("run.updated", "completed"),
+        run("run.updated", "completed"),
+        run("run.updated", "completed"),
+      ]);
+      assert.strictEqual(world.states.get("WEB-1"), "In Review");
+      assert.strictEqual(world.launched.length, 1);
+    });
+  });
+
+  it.effect("leaves an approved card shipping when a stale review finishes", () => {
+    const world = makeWorld({ "WEB-1": "In Review" });
+    world.labels = ["autopilot:review", "ship:pending"];
+    world.comments = ["Verdict: changes needed"];
+    return Effect.gen(function* () {
+      yield* play(world, reviewOf(world));
+      assert.strictEqual(world.states.get("WEB-1"), "In Review");
+      assert.include(world.labels, "ship:pending");
+      assert.deepStrictEqual(world.sent, []);
+    });
+  });
 });

@@ -26,6 +26,9 @@ export type BoardStateName = (typeof BOARD_WORKFLOW)[number]["name"];
  */
 export const BOARD_REVIEW_MESSAGE_PREFIX = "Independent review of ";
 
+/** Where finished work waits for review. */
+export const BOARD_REVIEW_STATE: BoardStateName = "In Review";
+
 /** Where a new issue starts. */
 export const BOARD_DEFAULT_STATE: BoardStateName = "Todo";
 
@@ -46,8 +49,10 @@ const AUTOPILOT_LABEL_PREFIX = "autopilot:";
 /** Marks approved work whose shipping stopped short (`ship:blocked`), until a ship succeeds. */
 const SHIP_LABEL_PREFIX = "ship:";
 export const BOARD_SHIP_BLOCKED_LABEL = `${SHIP_LABEL_PREFIX}blocked`;
+/** Approved work its agent is shipping right now, waiting on checks included. */
+export const BOARD_SHIP_PENDING_LABEL = `${SHIP_LABEL_PREFIX}pending`;
 /** Clears the mark when it is among an issue's new labels. */
-export const BOARD_SHIP_CLEAR_LABEL = `${SHIP_LABEL_PREFIX}off`;
+const BOARD_SHIP_CLEAR_LABEL = `${SHIP_LABEL_PREFIX}off`;
 
 /** Marks work in review that an independent AI review passed, so a person's review is next. */
 const REVIEW_LABEL_PREFIX = "review:";
@@ -58,9 +63,27 @@ export function boardReviewPassed(labels: ReadonlyArray<Pick<IssueLabel, "name">
   return labels.some((label) => label.name.toLowerCase() === BOARD_REVIEW_PASSED_LABEL);
 }
 
-/** Whether approved work tried to ship and stopped, so a person or its agent must step in. */
-export function boardShipBlocked(labels: ReadonlyArray<Pick<IssueLabel, "name">>): boolean {
-  return labels.some((label) => label.name.toLowerCase() === BOARD_SHIP_BLOCKED_LABEL);
+/** Where shipping approved work stands, if it was approved at all. */
+export function boardShipState(
+  labels: ReadonlyArray<Pick<IssueLabel, "name">>,
+): "pending" | "blocked" | null {
+  for (const label of labels) {
+    const name = label.name.toLowerCase();
+    if (name === BOARD_SHIP_PENDING_LABEL) return "pending";
+    if (name === BOARD_SHIP_BLOCKED_LABEL) return "blocked";
+  }
+  return null;
+}
+
+/**
+ * The board's marks that belong to one stay in review: shipping and an AI review's pass. A card
+ * that leaves review, for Done or for more work, sheds them.
+ */
+export function boardLabelsLeavingReview(labels: ReadonlyArray<string>): ReadonlyArray<string> {
+  return labels.filter((label) => {
+    const kind = boardInternalLabelKind(label);
+    return kind !== "ship" && kind !== "review";
+  });
 }
 
 /**
@@ -258,7 +281,7 @@ export function boardReviewTitle(issue: {
 
 /** Whether a thread of this title may be a reviewer's; its first message settles it. */
 export function isBoardReviewTitle(title: string): boolean {
-  return title.startsWith(REVIEW_TITLE_PREFIX);
+  return /^Review [A-Z][A-Z0-9]*-[1-9]\d*: /.test(title);
 }
 
 /** What a review comment decided, read from its first line; null for any other comment. */

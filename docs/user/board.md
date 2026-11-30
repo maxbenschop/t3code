@@ -46,3 +46,9 @@ If the agent cannot fix it alone, for example a missing sign-in or branch protec
 With autopilot on, an AI reviewer checks finished work. When it passes and the board waits for you, the card shows **AI approved · needs you**: open it and approve it or request changes. The mark clears when the work goes round again.
 
 A card reaches **Done** only when its work ships: its pull request merges, or its agent pushes approved work. Settling a thread, by hand or automatically, does not move its card.
+
+## Shipping
+
+While approved work is being pushed and merged, its card shows **Shipping…**, including while the agent waits for checks to pass. It moves to **Done** once the pull request merges. Approving stops any AI review of the same work that is still running.
+
+**Hand to agent** on an issue that already has an agent sends the work back to that agent, which still has the branch and the earlier rounds, rather than starting a second one.

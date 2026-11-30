@@ -5,7 +5,7 @@ import {
   BOARD_WORKFLOW,
   boardAutopilotOf,
   boardReviewPassed,
-  boardShipBlocked,
+  boardShipState,
   boardCycleOf,
   boardPriorityOf,
   isBoardFieldLabel,
@@ -18,6 +18,7 @@ import {
   BotIcon,
   CircleAlertIcon,
   EllipsisIcon,
+  LoaderCircleIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
   MinusIcon,
@@ -91,10 +92,11 @@ function BoardCardBody({
   const priority = boardPriorityOf(entry.labels);
   const cycle = boardCycleOf(entry.labels);
   const autopilot = boardAutopilotOf(entry.labels);
-  const shipBlocked = boardShipBlocked(entry.labels);
+  const shipState = boardShipState(entry.labels);
+  const shipBlocked = shipState === "blocked";
   // Only while it waits in review: the mark outlives the review once the card moves on.
   const reviewPassed =
-    !shipBlocked && entry.state.name === "In Review" && boardReviewPassed(entry.labels);
+    shipState === null && entry.state.name === "In Review" && boardReviewPassed(entry.labels);
   const tags = entry.labels.filter((label) => !isBoardFieldLabel(label.name));
   const presentation = priority === null ? null : BOARD_PRIORITY_PRESENTATION[priority];
   // Another tracker's card wears that tracker's mark where a board card shows its priority.
@@ -130,6 +132,12 @@ function BoardCardBody({
           <T context="an AI review passed this work, and a person's review is next">
             AI approved · needs you
           </T>
+        </Badge>
+      ) : null}
+      {shipState === "pending" ? (
+        <Badge size="sm" variant="info" className="self-start">
+          <LoaderCircleIcon aria-hidden />
+          <T context="approved work on this issue is being pushed and merged">Shipping…</T>
         </Badge>
       ) : null}
       {shipBlocked ? (
