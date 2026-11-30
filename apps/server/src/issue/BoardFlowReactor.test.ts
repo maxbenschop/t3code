@@ -342,7 +342,7 @@ describe("BoardFlowReactor", () => {
     });
   });
 
-  it.effect("closes passed work only when autopilot may", () => {
+  it.effect("ships passed work through its agent only when autopilot may", () => {
     const trusted = makeWorld({ "WEB-1": "In Review" });
     trusted.labels = ["autopilot:done"];
     trusted.comments = ["Verdict: changes needed", "Verdict: approve"];
@@ -351,7 +351,13 @@ describe("BoardFlowReactor", () => {
     gated.comments = ["Verdict: approve"];
     return Effect.gen(function* () {
       yield* play(trusted, reviewOf(trusted));
-      assert.strictEqual(trusted.states.get("WEB-1"), "Done");
+      // The card waits in review until the agent has pushed or merged and moves it itself.
+      assert.strictEqual(trusted.states.get("WEB-1"), "In Review");
+      assert.deepStrictEqual(
+        trusted.sent.map((sent) => sent.threadId),
+        [WORKER_ID],
+      );
+      assert.include(trusted.sent[0]?.text, "Approved: ship WEB-1");
       yield* play(gated, reviewOf(gated));
       assert.strictEqual(gated.states.get("WEB-1"), "In Review");
       assert.deepStrictEqual(gated.sent, []);

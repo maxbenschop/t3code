@@ -235,11 +235,13 @@ export const BOARD_SHIP_MESSAGE_PREFIX = "Approved: ship ";
 
 /** What the agent that did the work is told once a person approves it. */
 export function boardShipPrompt(key: string): string {
-  return `${BOARD_SHIP_MESSAGE_PREFIX}${key}. A person reviewed this work and approved it. Finish it off:
+  return `${BOARD_SHIP_MESSAGE_PREFIX}${key}. It was reviewed and approved. Finish it off, so the work reaches the repository and everyone else on it sees it:
 1. Commit anything uncommitted, with a message that names ${key}.
-2. If the work is on a branch of its own, push it, open a pull request if there is none, and merge it once its checks pass. If a check fails or the merge is blocked, stop and say why instead of forcing it.
-3. If the work is already on the default branch, there is nothing to merge.
-4. When it is merged or committed, move ${key} to "Done" with set_issue_state, and say in one line what you shipped.`;
+2. If the work is on a branch of its own, push it, open a pull request if there is none, and merge it once its checks pass.
+3. If the work is on the default branch, pull with rebase, then push it. It is not shipped until it is pushed.
+4. If ${key} is a copy of another tracker's issue (one of its labels is "imported:<repository>#<number>"), close that original too: write "Closes <repository>#<number>" in the pull request, or, with nothing to merge, move the original to its closed state with set_issue_state.
+5. If a push, a check or the merge fails, stop and say why instead of forcing it.
+6. When it is merged or pushed, move ${key} to "Done" with set_issue_state, and say in one line what you shipped.`;
 }
 
 /** A person's request for changes, in the shape a reviewer's comment has so the agent finds it. */

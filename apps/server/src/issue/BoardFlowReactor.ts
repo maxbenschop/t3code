@@ -6,6 +6,7 @@ import {
   BOARD_AUTOPILOT_MAX_ROUNDS,
   BOARD_REVIEW_MESSAGE_PREFIX,
   BOARD_SHIP_MESSAGE_PREFIX,
+  boardShipPrompt,
   BOARD_TRACKER_KIND,
   boardAutopilotOf,
   boardFixPrompt,
@@ -200,9 +201,24 @@ const make = Effect.gen(function* () {
     // Only a card still waiting on this review is placed: one a person moved meanwhile stays.
     if (latest === undefined || detail.state.name !== "In Review") return;
     const autopilot = yield* autopilotOf(reference);
+    const { threads } = yield* threadIssues.linkedThreads(reference);
+    const worker = threads.find((thread) => thread.id !== reviewer.id);
     if (latest.verdict === "approve") {
-      if (autopilot === "done") yield* issues.setState({ ...reference, state: "Done" });
-      return;
+      if (autopilot !== "done") return;
+      // Approval is not done until the work reaches the repository: the agent that did it ships
+      // it and closes the issue. Only work no thread is known to have done is simply closed.
+      if (worker === undefined) return yield* issues.setState({ ...reference, state: "Done" });
+      return yield* threadManagement.sendToThread({
+        projectId: reviewer.projectId,
+        commandId: CommandId.make(`board-ship:${run.id}`),
+        threadId: worker.id,
+        messageId: MessageId.make(`board-ship:${run.id}`),
+        text: boardShipPrompt(key),
+        attachments: [],
+        mode: "queue",
+        createdBy: "system",
+        creationSource: "server",
+      });
     }
     yield* issues.setState({ ...reference, state: "Todo" });
     if (autopilot === null) return;
@@ -211,8 +227,6 @@ const make = Effect.gen(function* () {
     ) {
       return yield* standDown(reference);
     }
-    const { threads } = yield* threadIssues.linkedThreads(reference);
-    const worker = threads.find((thread) => thread.id !== reviewer.id);
     if (worker === undefined) return;
     yield* threadManagement.sendToThread({
       projectId: reviewer.projectId,
