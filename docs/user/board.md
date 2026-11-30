@@ -40,3 +40,9 @@ Approving work tells its agent to push or merge it and close the issue. If that 
 - **Request changes** sends it back for more work.
 
 If the agent cannot fix it alone, for example a missing sign-in or branch protection, it says what you need to do instead of forcing it.
+
+## Reviews
+
+With autopilot on, an AI reviewer checks finished work. When it passes and the board waits for you, the card shows **AI approved · needs you**: open it and approve it or request changes. The mark clears when the work goes round again.
+
+A card reaches **Done** only when its work ships: its pull request merges, or its agent pushes approved work. Settling a thread, by hand or automatically, does not move its card.

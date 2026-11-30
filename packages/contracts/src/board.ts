@@ -49,6 +49,15 @@ export const BOARD_SHIP_BLOCKED_LABEL = `${SHIP_LABEL_PREFIX}blocked`;
 /** Clears the mark when it is among an issue's new labels. */
 export const BOARD_SHIP_CLEAR_LABEL = `${SHIP_LABEL_PREFIX}off`;
 
+/** Marks work in review that an independent AI review passed, so a person's review is next. */
+const REVIEW_LABEL_PREFIX = "review:";
+export const BOARD_REVIEW_PASSED_LABEL = `${REVIEW_LABEL_PREFIX}passed`;
+export const BOARD_REVIEW_CLEAR_LABEL = `${REVIEW_LABEL_PREFIX}off`;
+
+export function boardReviewPassed(labels: ReadonlyArray<Pick<IssueLabel, "name">>): boolean {
+  return labels.some((label) => label.name.toLowerCase() === BOARD_REVIEW_PASSED_LABEL);
+}
+
 /** Whether approved work tried to ship and stopped, so a person or its agent must step in. */
 export function boardShipBlocked(labels: ReadonlyArray<Pick<IssueLabel, "name">>): boolean {
   return labels.some((label) => label.name.toLowerCase() === BOARD_SHIP_BLOCKED_LABEL);
@@ -125,17 +134,21 @@ const BOARD_AUTOPILOT_OFF_LABEL = `${AUTOPILOT_LABEL_PREFIX}off`;
  * Which piece of the board's own bookkeeping a label is, if any. These are not tags somebody
  * chose, so an issue's own view leaves them out and editing its labels cannot drop them.
  */
-export function boardInternalLabelKind(name: string): "imported" | "autopilot" | "ship" | null {
+export function boardInternalLabelKind(
+  name: string,
+): "imported" | "autopilot" | "ship" | "review" | null {
   const lowered = name.toLowerCase();
   if (lowered.startsWith(IMPORT_LABEL_PREFIX)) return "imported";
   if (lowered.startsWith(AUTOPILOT_LABEL_PREFIX)) return "autopilot";
   if (lowered.startsWith(SHIP_LABEL_PREFIX)) return "ship";
+  if (lowered.startsWith(REVIEW_LABEL_PREFIX)) return "review";
   return null;
 }
 
 /**
  * The labels to store when an issue's are replaced: bookkeeping the new set does not mention
- * stays, a mention replaces its kind, and an off request (`autopilot:off`, `ship:off`) clears it.
+ * stays, a mention replaces its kind, and an off request (`autopilot:off`, `ship:off`,
+ * `review:off`) clears it.
  */
 export function boardLabelsToStore(
   stored: ReadonlyArray<string>,
@@ -149,7 +162,11 @@ export function boardLabelsToStore(
   return [
     ...incoming.filter((label) => {
       const lowered = label.toLowerCase();
-      return lowered !== BOARD_AUTOPILOT_OFF_LABEL && lowered !== BOARD_SHIP_CLEAR_LABEL;
+      return (
+        lowered !== BOARD_AUTOPILOT_OFF_LABEL &&
+        lowered !== BOARD_SHIP_CLEAR_LABEL &&
+        lowered !== BOARD_REVIEW_CLEAR_LABEL
+      );
     }),
     ...kept,
   ];
@@ -163,6 +180,7 @@ export function isBoardFieldLabel(name: string): boolean {
     IMPORT_LABEL_PREFIX,
     AUTOPILOT_LABEL_PREFIX,
     SHIP_LABEL_PREFIX,
+    REVIEW_LABEL_PREFIX,
   ].some((prefix) => labelValue(name, prefix) !== null);
 }
 

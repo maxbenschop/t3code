@@ -21,6 +21,7 @@ import {
   boardFixPrompt,
   boardReviewPrompt,
   boardReviewTitle,
+  boardReviewPassed,
   boardShipBlocked,
   boardShipPrompt,
   withBoardField,
@@ -32,6 +33,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
+  ShieldCheckIcon,
   ArrowDownUpIcon,
   BotIcon,
   CheckIcon,
@@ -1062,6 +1064,12 @@ export function BoardPage() {
                 </>
               ) : canBoardReview(issue) ? (
                 <>
+                  {boardReviewPassed(issue.labels) ? (
+                    <p className="flex w-full items-center gap-1.5 pb-1 text-xs text-success-foreground">
+                      <ShieldCheckIcon aria-hidden className="size-3.5 shrink-0" />
+                      <T>The AI review passed. Yours is next: approve it or request changes.</T>
+                    </p>
+                  ) : null}
                   <Button
                     size="xs"
                     disabled={handingOff.has(boardCardId(issue))}

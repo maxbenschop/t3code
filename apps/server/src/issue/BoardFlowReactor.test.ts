@@ -274,27 +274,30 @@ describe("BoardFlowReactor", () => {
     });
   });
 
-  it.effect("closes a card when its thread settles or its pull request merges", () => {
-    const settled = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
-    const merged = makeWorld({ "WEB-1": "In Progress" }, ["WEB-1"]);
-    const open = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
-    return Effect.gen(function* () {
-      yield* play(settled, [threadEvent("thread.settled", settled)]);
-      assert.strictEqual(settled.states.get("WEB-1"), "Done");
-      yield* play(merged, [
-        threadEvent("thread.pull-request-synced", merged, {
-          pullRequests: [{ snapshot: { state: "merged" } }],
-        }),
-      ]);
-      assert.strictEqual(merged.states.get("WEB-1"), "Done");
-      yield* play(open, [
-        threadEvent("thread.pull-request-synced", open, {
-          pullRequests: [{ snapshot: { state: "open" } }],
-        }),
-      ]);
-      assert.strictEqual(open.states.get("WEB-1"), "In Review");
-    });
-  });
+  it.effect(
+    "closes a card when its pull request merges, and never because its thread settled",
+    () => {
+      const settled = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+      const merged = makeWorld({ "WEB-1": "In Progress" }, ["WEB-1"]);
+      const open = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+      return Effect.gen(function* () {
+        yield* play(settled, [threadEvent("thread.settled", settled)]);
+        assert.strictEqual(settled.states.get("WEB-1"), "In Review");
+        yield* play(merged, [
+          threadEvent("thread.pull-request-synced", merged, {
+            pullRequests: [{ snapshot: { state: "merged" } }],
+          }),
+        ]);
+        assert.strictEqual(merged.states.get("WEB-1"), "Done");
+        yield* play(open, [
+          threadEvent("thread.pull-request-synced", open, {
+            pullRequests: [{ snapshot: { state: "open" } }],
+          }),
+        ]);
+        assert.strictEqual(open.states.get("WEB-1"), "In Review");
+      });
+    },
+  );
 
   it.effect("leaves another tracker's issue alone", () => {
     const world = makeWorld({ "WEB-1": "Todo" });
@@ -367,6 +370,13 @@ describe("BoardFlowReactor", () => {
       yield* play(gated, reviewOf(gated));
       assert.strictEqual(gated.states.get("WEB-1"), "In Review");
       assert.deepStrictEqual(gated.sent, []);
+      // It waits for a person, marked as passed; a new round of work clears the mark.
+      assert.include(gated.labels, "review:passed");
+      gated.links = [linkTo("WEB-1")];
+      gated.title = "WEB-1: the header";
+      yield* play(gated, [run("run.updated", "running")]);
+      assert.strictEqual(gated.states.get("WEB-1"), "In Progress");
+      assert.notInclude(gated.labels, "review:passed");
     });
   });
 

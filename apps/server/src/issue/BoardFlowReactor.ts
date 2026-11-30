@@ -1,14 +1,18 @@
 /**
  * Moves a board issue as its linked threads work: in progress while an agent runs, in review once
- * it hands over, done when the thread settles or its pull request merges. Only board issues move.
+ * it hands over, done when its pull request merges or its approved work ships. Only board issues
+ * move.
  */
 import {
   BOARD_AUTOPILOT_MAX_ROUNDS,
   BOARD_REVIEW_MESSAGE_PREFIX,
+  BOARD_REVIEW_CLEAR_LABEL,
+  BOARD_REVIEW_PASSED_LABEL,
   BOARD_SHIP_BLOCKED_LABEL,
   BOARD_SHIP_CLEAR_LABEL,
   BOARD_SHIP_MESSAGE_PREFIX,
   BOARD_SHIP_STOPPED_PREFIX,
+  boardReviewPassed,
   boardShipBlocked,
   boardShipPrompt,
   BOARD_TRACKER_KIND,
@@ -132,10 +136,30 @@ const make = Effect.gen(function* () {
       const detail = yield* issues.detail({ ...reference, refresh: true });
       const target = boardFlowTarget(signal, detail.state.name);
       if (target === null) continue;
+      // A new round of work makes an earlier review's pass stale.
+      if (target === "In Progress") yield* markReviewPassed(reference, detail, false);
       yield* issues.setState({ ...reference, state: target });
       moved.push({ reference, detail, to: target });
     }
     return moved;
+  });
+
+  /** Marks or clears an AI review's pass, writing only when that changes anything. */
+  const markReviewPassed = Effect.fn("BoardFlowReactor.markReviewPassed")(function* (
+    reference: IssueRef,
+    detail: IssueDetail,
+    passed: boolean,
+  ) {
+    if (!isBoardIssueTracker(boardTracker)) return;
+    const stored = yield* boardTracker.storedLabels(reference);
+    if (boardReviewPassed(stored.map((name) => ({ name }))) === passed) return;
+    yield* issues.update({
+      ...reference,
+      labels: [
+        ...detail.labels.map((label) => label.name),
+        passed ? BOARD_REVIEW_PASSED_LABEL : BOARD_REVIEW_CLEAR_LABEL,
+      ],
+    });
   });
 
   const reviewsOf = (detail: IssueDetail) =>
@@ -209,6 +233,7 @@ const make = Effect.gen(function* () {
     const autopilot = yield* autopilotOf(reference);
     const { threads } = yield* threadIssues.linkedThreads(reference);
     const worker = threads.find((thread) => thread.id !== reviewer.id);
+    yield* markReviewPassed(reference, detail, latest.verdict === "approve");
     if (latest.verdict === "approve") {
       if (autopilot !== "done") return;
       // Approval is not done until the work reaches the repository: the agent that did it ships
@@ -379,9 +404,10 @@ const make = Effect.gen(function* () {
         if (working.has(event.threadId)) yield* advance(event.payload, "working");
         return;
       }
+      // Settling only tidies the sidebar, and T3 Code settles idle threads by itself: it says
+      // nothing about whether the work shipped, so it moves no card.
       if (event.type === "thread.settled") {
         working.delete(event.threadId);
-        yield* advance(event.payload, "closed");
         return;
       }
       if (event.type === "thread.pull-request-synced") {

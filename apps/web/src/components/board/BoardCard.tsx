@@ -4,6 +4,7 @@ import {
   BOARD_PRIORITIES,
   BOARD_WORKFLOW,
   boardAutopilotOf,
+  boardReviewPassed,
   boardShipBlocked,
   boardCycleOf,
   boardPriorityOf,
@@ -23,6 +24,7 @@ import {
   RefreshCwIcon,
   RepeatIcon,
   ScanSearchIcon,
+  ShieldCheckIcon,
   SignalHighIcon,
   SignalLowIcon,
   SignalMediumIcon,
@@ -90,6 +92,9 @@ function BoardCardBody({
   const cycle = boardCycleOf(entry.labels);
   const autopilot = boardAutopilotOf(entry.labels);
   const shipBlocked = boardShipBlocked(entry.labels);
+  // Only while it waits in review: the mark outlives the review once the card moves on.
+  const reviewPassed =
+    !shipBlocked && entry.state.name === "In Review" && boardReviewPassed(entry.labels);
   const tags = entry.labels.filter((label) => !isBoardFieldLabel(label.name));
   const presentation = priority === null ? null : BOARD_PRIORITY_PRESENTATION[priority];
   // Another tracker's card wears that tracker's mark where a board card shows its priority.
@@ -119,6 +124,14 @@ function BoardCardBody({
         {showProject ? <span className="truncate">· {entry.projectTitle}</span> : null}
       </span>
       <span className="line-clamp-3 text-sm text-foreground">{entry.title}</span>
+      {reviewPassed ? (
+        <Badge size="sm" variant="success" className="self-start">
+          <ShieldCheckIcon aria-hidden />
+          <T context="an AI review passed this work, and a person's review is next">
+            AI approved · needs you
+          </T>
+        </Badge>
+      ) : null}
       {shipBlocked ? (
         <Badge size="sm" variant="error" className="self-start">
           <TriangleAlertIcon aria-hidden />
