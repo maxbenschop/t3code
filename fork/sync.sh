@@ -101,4 +101,8 @@ if ! fork/build.sh "$VERSION"; then
 fi
 
 finish "published: $LATEST"
-board_notify "T3 Code $VERSION is ready" "Use the Update button in T3 Code to install it."
+if [ -n "$(board_sign_identity)" ]; then
+  board_notify "T3 Code $VERSION is ready" "Use the Update button in T3 Code to install it."
+else
+  board_notify "T3 Code $VERSION is ready" "Run ~/t3code/fork/install.sh, then quit T3 Code to install it."
+fi

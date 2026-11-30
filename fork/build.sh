@@ -10,8 +10,10 @@ VERSION="${1:?usage: fork/build.sh <version>}"
 ARCH="$(uname -m)"
 IDENTITY="$(board_sign_identity)"
 if [ -z "$IDENTITY" ]; then
-  board_log "No Developer ID Application certificate in the keychain; cannot sign."
-  exit 1
+  # Without a Developer ID the app is signed for this Mac alone. It runs, but its Update button
+  # cannot install a later build over it: fork/install.sh does that instead.
+  board_log "No Developer ID Application certificate; signing for this Mac only."
+  IDENTITY="-"
 fi
 
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/t3-board-build.XXXXXX")"

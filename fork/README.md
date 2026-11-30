@@ -73,4 +73,13 @@ the feed are put back as they were, the installed app keeps working on the last 
 
 Run `fork/sync.sh` by hand at any time; `fork/sync.sh --force` rebuilds the current version.
 Every build must be signed with the same Developer ID certificate, because an update only
-installs over a build that carries the same identity.
+installs over a build that carries the same identity. Without one, builds are signed for the
+building Mac alone: the app runs, but its Update button cannot install a new build, so
+`fork/install.sh` does instead (it waits for the app to quit, swaps it, and reopens it).
+
+## Setting up on another Mac
+
+Clone the fork to `~/t3code` (not under `~/Documents`, which background jobs cannot read), add
+`upstream` (`https://github.com/pingdotgg/t3code.git`), install Vite+ and Rust, run `vp install`,
+then `fork/build.sh <version of the newest stable tag>`, `fork/install.sh`, and
+`fork/install-agents.sh`.
