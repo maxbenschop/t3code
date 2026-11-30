@@ -30,3 +30,13 @@ A project's GitHub, GitLab or Linear issues appear on the board beside its own, 
 Board issues are ordinary issues to an agent. It can list, read, file, comment on and move them, and link them to its thread, with the same tools it uses for GitHub or Linear. A project's board is where an agent files an issue when you don't name a tracker; name the repository to file on GitHub instead.
 
 Priority and cycle are stored as labels (`priority:high`, `cycle:Sprint 4`), so an agent sets them by labelling an issue.
+
+## When shipping stops
+
+Approving work tells its agent to push or merge it and close the issue. If that fails (a merge conflict, a failing check, a missing permission), the card stays in **In Review** with a red **Shipping stopped** mark, and the agent's explanation is in the issue's activity.
+
+- **Fix and ship** sends the agent back to fix the cause (update the branch and resolve conflicts, fix failing checks) and ship again. The mark clears once it reaches **Done**.
+- **Mark done** closes it when you shipped it yourself or no longer need it shipped.
+- **Request changes** sends it back for more work.
+
+If the agent cannot fix it alone, for example a missing sign-in or branch protection, it says what you need to do instead of forcing it.

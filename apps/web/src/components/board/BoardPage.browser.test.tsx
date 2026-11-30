@@ -60,6 +60,7 @@ const answer = {
     ]),
     issue(5, "In Review", "Cache project list between visits", ["improvement"]),
     issue(6, "Done", "Fix flaky upload test", ["bug"]),
+    issue(7, "In Review", "Ship the audit log", ["ship:blocked"]),
   ],
   errors: [],
   nextCursors: {},
@@ -92,7 +93,18 @@ vi.mock(import("~/state/entities"), async (original) => ({
       environmentId: "env-1",
       issues: [{ tracker: "board", host: "board", scope: "WEB", key: "WEB-4" }],
     },
+    {
+      environmentId: "env-1",
+      id: "thread-7",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      issues: [{ tracker: "board", host: "board", scope: "WEB", key: "WEB-7" }],
+    },
   ]) as never,
+}));
+vi.mock(import("~/state/use-orchestration-command"), async (original) => ({
+  ...(await original()),
+  useOrchestrationCommand: (() => state.command) as never,
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -166,5 +178,20 @@ describe("BoardPage", () => {
         state: "In Progress",
       },
     ]);
+  });
+
+  it("marks approved work whose shipping stopped, and sends it back to its agent to fix", async () => {
+    state.command.mockReset();
+    state.command.mockResolvedValue({ _tag: "Success", value: {} });
+    await page.viewport(1440, 900);
+    await using screen = await render(<BoardPage />);
+    await expect.element(screen.getByText("Shipping stopped")).toBeVisible();
+    await userEvent.click(screen.getByText("Ship the audit log"));
+    await userEvent.click(page.getByRole("button", { name: "Fix and ship" }));
+    await vi.waitFor(() => expect(state.command).toHaveBeenCalled());
+    const sent = state.command.mock.calls.at(-1)?.[0];
+    expect(sent.input.threadId).toBe("thread-7");
+    expect(sent.input.message.text).toMatch(/^Approved: ship WEB-7\./);
+    expect(sent.input.message.text).toContain("Shipping stopped last time");
   });
 });

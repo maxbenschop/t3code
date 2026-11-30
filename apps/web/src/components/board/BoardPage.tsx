@@ -21,6 +21,7 @@ import {
   boardFixPrompt,
   boardReviewPrompt,
   boardReviewTitle,
+  boardShipBlocked,
   boardShipPrompt,
   withBoardField,
   type BoardPriority,
@@ -33,6 +34,8 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   BotIcon,
   CheckIcon,
+  TriangleAlertIcon,
+  WrenchIcon,
   CircleDashedIcon,
   CircleDotDashedIcon,
   CircleIcon,
@@ -668,6 +671,51 @@ export function BoardPage() {
     });
   };
 
+  /** Sends approved work whose shipping stopped back to its agent, to fix the cause and ship. */
+  const retryShip = async (entry: EnvironmentIssueEntry) => {
+    const release = hold(boardCardId(entry));
+    if (release === null) return;
+    const told = await tellWorker(entry, boardShipPrompt(entry.displayKey, { retry: true }));
+    release();
+    if (told === null) {
+      toastManager.add({
+        type: "info",
+        title: gt("No agent thread is linked to {key}", { key: entry.displayKey }),
+        description: gt("Hand it to an agent to finish shipping it, or mark it done."),
+      });
+      return;
+    }
+    if (told._tag === "Failure") {
+      report(m(msg("The agent could not be told")), squashAtomCommandFailure(told));
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt("Fixing and shipping {key}", { key: entry.displayKey }),
+      description: gt("Its agent fixes what stopped the merge, then ships it."),
+    });
+  };
+
+  /** A person shipped it themselves, or no longer needs it shipped: the mark goes with it. */
+  const markShipped = async (entry: EnvironmentIssueEntry) => {
+    const cleared = await update({
+      environmentId: entry.environmentId,
+      input: {
+        ...reference(entry),
+        labels: withBoardField(
+          entry.labels.map((label) => label.name),
+          "ship",
+          "off",
+        ),
+      },
+    });
+    if (cleared._tag === "Failure") {
+      report(m(msg("The issue could not be updated")), squashAtomCommandFailure(cleared));
+      return;
+    }
+    await move(entry, DONE_COLUMN);
+  };
+
   /** A person sends work in review back, with what is wrong as a comment on the issue. */
   const requestChanges = async (entry: EnvironmentIssueEntry, note: string) => {
     const commented = await comment({
@@ -953,7 +1001,32 @@ export function BoardPage() {
           entries={entries}
           renderActions={(issue) => (
             <>
-              {canBoardReview(issue) ? (
+              {canBoardReview(issue) && boardShipBlocked(issue.labels) ? (
+                <>
+                  <p className="flex w-full items-center gap-1.5 pb-1 text-xs text-destructive-foreground">
+                    <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+                    <T>Shipping stopped. Its agent says why in the activity below.</T>
+                  </p>
+                  <Button
+                    size="xs"
+                    disabled={handingOff.has(boardCardId(issue))}
+                    onClick={() => void retryShip(issue)}
+                  >
+                    <WrenchIcon aria-hidden />
+                    <T context="button, has the agent fix what stopped the merge and ship again">
+                      Fix and ship
+                    </T>
+                  </Button>
+                  <Button size="xs" variant="outline" onClick={() => void markShipped(issue)}>
+                    <CheckIcon aria-hidden />
+                    <T context="button, closes approved work whose shipping stopped">Mark done</T>
+                  </Button>
+                  <Button size="xs" variant="outline" onClick={() => setRejecting(issue)}>
+                    <Undo2Icon aria-hidden />
+                    <T>Request changes</T>
+                  </Button>
+                </>
+              ) : canBoardReview(issue) ? (
                 <>
                   <Button
                     size="xs"

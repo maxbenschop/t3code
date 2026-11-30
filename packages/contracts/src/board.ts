@@ -43,6 +43,16 @@ const CYCLE_LABEL_PREFIX = "cycle:";
 const IMPORT_LABEL_PREFIX = "imported:";
 /** How far the board carries an issue by itself once an agent has it (`autopilot:review`). */
 const AUTOPILOT_LABEL_PREFIX = "autopilot:";
+/** Marks approved work whose shipping stopped short (`ship:blocked`), until a ship succeeds. */
+const SHIP_LABEL_PREFIX = "ship:";
+export const BOARD_SHIP_BLOCKED_LABEL = `${SHIP_LABEL_PREFIX}blocked`;
+/** Clears the mark when it is among an issue's new labels. */
+export const BOARD_SHIP_CLEAR_LABEL = `${SHIP_LABEL_PREFIX}off`;
+
+/** Whether approved work tried to ship and stopped, so a person or its agent must step in. */
+export function boardShipBlocked(labels: ReadonlyArray<Pick<IssueLabel, "name">>): boolean {
+  return labels.some((label) => label.name.toLowerCase() === BOARD_SHIP_BLOCKED_LABEL);
+}
 
 /**
  * `review`: every finished round of work is reviewed by an independent agent and sent back
@@ -115,16 +125,17 @@ const BOARD_AUTOPILOT_OFF_LABEL = `${AUTOPILOT_LABEL_PREFIX}off`;
  * Which piece of the board's own bookkeeping a label is, if any. These are not tags somebody
  * chose, so an issue's own view leaves them out and editing its labels cannot drop them.
  */
-export function boardInternalLabelKind(name: string): "imported" | "autopilot" | null {
+export function boardInternalLabelKind(name: string): "imported" | "autopilot" | "ship" | null {
   const lowered = name.toLowerCase();
   if (lowered.startsWith(IMPORT_LABEL_PREFIX)) return "imported";
   if (lowered.startsWith(AUTOPILOT_LABEL_PREFIX)) return "autopilot";
+  if (lowered.startsWith(SHIP_LABEL_PREFIX)) return "ship";
   return null;
 }
 
 /**
  * The labels to store when an issue's are replaced: bookkeeping the new set does not mention
- * stays, a mention replaces its kind, and the off request clears autopilot.
+ * stays, a mention replaces its kind, and an off request (`autopilot:off`, `ship:off`) clears it.
  */
 export function boardLabelsToStore(
   stored: ReadonlyArray<string>,
@@ -136,7 +147,10 @@ export function boardLabelsToStore(
     return kind !== null && !mentioned.has(kind);
   });
   return [
-    ...incoming.filter((label) => label.toLowerCase() !== BOARD_AUTOPILOT_OFF_LABEL),
+    ...incoming.filter((label) => {
+      const lowered = label.toLowerCase();
+      return lowered !== BOARD_AUTOPILOT_OFF_LABEL && lowered !== BOARD_SHIP_CLEAR_LABEL;
+    }),
     ...kept,
   ];
 }
@@ -148,19 +162,21 @@ export function isBoardFieldLabel(name: string): boolean {
     CYCLE_LABEL_PREFIX,
     IMPORT_LABEL_PREFIX,
     AUTOPILOT_LABEL_PREFIX,
+    SHIP_LABEL_PREFIX,
   ].some((prefix) => labelValue(name, prefix) !== null);
 }
 
 /** The labels with one board field replaced: a priority or cycle is one value, not a set. */
 export function withBoardField(
   labels: ReadonlyArray<string>,
-  field: "priority" | "cycle" | "autopilot",
+  field: "priority" | "cycle" | "autopilot" | "ship",
   value: string | null,
 ): ReadonlyArray<string> {
   const prefix = {
     priority: PRIORITY_LABEL_PREFIX,
     cycle: CYCLE_LABEL_PREFIX,
     autopilot: AUTOPILOT_LABEL_PREFIX,
+    ship: SHIP_LABEL_PREFIX,
   }[field];
   const kept = labels.filter((label) => labelValue(label, prefix) === null);
   return value === null || value.trim() === "" ? kept : [...kept, `${prefix}${value.trim()}`];
@@ -234,13 +250,23 @@ export function boardFixPrompt(key: string): string {
 export const BOARD_SHIP_MESSAGE_PREFIX = "Approved: ship ";
 
 /** What the agent that did the work is told once a person approves it. */
-export function boardShipPrompt(key: string): string {
-  return `${BOARD_SHIP_MESSAGE_PREFIX}${key}. It was reviewed and approved. Finish it off, so the work reaches the repository and everyone else on it sees it:
+/** How a shipping agent says it stopped short, on the issue, so the board can find it. */
+export const BOARD_SHIP_STOPPED_PREFIX = "Shipping stopped: ";
+
+export function boardShipPrompt(key: string, options: { readonly retry?: boolean } = {}): string {
+  const retry = options.retry
+    ? `\nShipping stopped last time. The latest comment on ${key} that starts with "${BOARD_SHIP_STOPPED_PREFIX.trim()}" says why; read it with read_issue (key ${key}). Fix the cause first:
+- Merge conflicts: update from the default branch (rebase, or merge if the branch is shared), resolve each conflict so both sides' changes still work, and run the tests.
+- Failing checks: read their logs, fix the code, and push again.
+- A missing sign-in, permission or branch protection: do not work around it. Say exactly what a person has to do.
+Then ship it:`
+    : "";
+  return `${BOARD_SHIP_MESSAGE_PREFIX}${key}. It was reviewed and approved.${retry === "" ? " Finish it off, so the work reaches the repository and everyone else on it sees it:" : retry}
 1. Commit anything uncommitted, with a message that names ${key}.
 2. If the work is on a branch of its own, push it, open a pull request if there is none, and merge it once its checks pass.
 3. If the work is on the default branch, pull with rebase, then push it. It is not shipped until it is pushed.
 4. If ${key} is a copy of another tracker's issue (one of its labels is "imported:<repository>#<number>"), close that original too: write "Closes <repository>#<number>" in the pull request, or, with nothing to merge, move the original to its closed state with set_issue_state.
-5. If a push, a check or the merge fails, stop and say why instead of forcing it.
+5. If a push, a check or the merge fails and you cannot fix it, stop and say why in one short paragraph instead of forcing it.
 6. When it is merged or pushed, move ${key} to "Done" with set_issue_state, and say in one line what you shipped.`;
 }
 

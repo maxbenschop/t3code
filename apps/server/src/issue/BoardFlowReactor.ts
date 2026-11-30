@@ -5,7 +5,11 @@
 import {
   BOARD_AUTOPILOT_MAX_ROUNDS,
   BOARD_REVIEW_MESSAGE_PREFIX,
+  BOARD_SHIP_BLOCKED_LABEL,
+  BOARD_SHIP_CLEAR_LABEL,
   BOARD_SHIP_MESSAGE_PREFIX,
+  BOARD_SHIP_STOPPED_PREFIX,
+  boardShipBlocked,
   boardShipPrompt,
   BOARD_TRACKER_KIND,
   boardAutopilotOf,
@@ -69,6 +73,8 @@ export function boardKeysIn(text: string): ReadonlyArray<string> {
 }
 
 const MAX_LINKED_PER_MESSAGE = 5;
+/** Enough of an agent's account for a person to act on; the thread keeps the rest. */
+const SHIP_REASON_LIMIT = 4_000;
 
 /** A run that will do no more work, however it ended. */
 const isOver = (status: OrchestrationV2Run["status"]): boolean =>
@@ -241,6 +247,47 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /**
+   * Checks that a ship run got its issue to Done. One that stopped short is marked, with the
+   * agent's own account of why, so the board can show it and offer to try again.
+   */
+  const afterShip = Effect.fn("BoardFlowReactor.afterShip")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+    key: string,
+  ) {
+    const thread = yield* projections.findThread(threadId);
+    if (thread === null) return;
+    const scope = yield* issues.projectScope(thread.projectId, { key });
+    if (scope.tracker !== BOARD_TRACKER_KIND) return;
+    const reference = { ...scope, key };
+    const detail = yield* issues.detail({ ...reference, refresh: true });
+    const shipped = detail.state.name === "Done" || detail.state.name === "Canceled";
+    const marked = isBoardIssueTracker(boardTracker)
+      ? boardShipBlocked((yield* boardTracker.storedLabels(reference)).map((name) => ({ name })))
+      : false;
+    const labels = detail.labels.map((label) => label.name);
+    if (shipped) {
+      if (marked)
+        yield* issues.update({ ...reference, labels: [...labels, BOARD_SHIP_CLEAR_LABEL] });
+      return;
+    }
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      messageRunIds: [run.id],
+      messageRoles: ["assistant"],
+    });
+    const said = messages.at(-1)?.text.trim() ?? "";
+    const why =
+      run.status === "completed"
+        ? said === ""
+          ? "The agent finished without saying why."
+          : said.slice(0, SHIP_REASON_LIMIT)
+        : `The agent's run ended (${run.status}) before it finished.`;
+    yield* issues.comment({ ...reference, body: `${BOARD_SHIP_STOPPED_PREFIX}${why}` });
+    if (!marked)
+      yield* issues.update({ ...reference, labels: [...labels, BOARD_SHIP_BLOCKED_LABEL] });
+  });
+
   /** Links the board issues the run's message names, in the thread's own project. */
   const linkNamed = Effect.fn("BoardFlowReactor.linkNamed")(function* (
     thread: OrchestrationV2AppThread,
@@ -250,14 +297,15 @@ const make = Effect.gen(function* () {
       messageIds: [messageId],
     });
     const text = messages.map((message) => message.text).join("\n");
-    if (text.startsWith(BOARD_REVIEW_MESSAGE_PREFIX)) return "other" as const;
-    const kind = text.startsWith(BOARD_SHIP_MESSAGE_PREFIX)
-      ? ("ship" as const)
-      : ("other" as const);
+    if (text.startsWith(BOARD_REVIEW_MESSAGE_PREFIX)) return null;
     const keys = boardKeysIn(text);
-    if (keys.length === 0) return kind;
+    // A ship message names its issue first, in its opening line.
+    const shipped = text.startsWith(BOARD_SHIP_MESSAGE_PREFIX)
+      ? (boardKeysIn(text.split("\n", 1)[0] ?? "")[0] ?? null)
+      : null;
+    if (keys.length === 0) return shipped;
     const scope = yield* issues.projectScope(thread.projectId);
-    if (scope.tracker !== BOARD_TRACKER_KIND) return kind;
+    if (scope.tracker !== BOARD_TRACKER_KIND) return shipped;
     const own = keys
       .filter((key) => key.startsWith(`${scope.scope.toUpperCase()}-`))
       .slice(0, MAX_LINKED_PER_MESSAGE);
@@ -275,22 +323,22 @@ const make = Effect.gen(function* () {
         source: "agent",
       });
     }
-    return kind;
+    return shipped;
   });
 
   // Threads whose run is under way. A run reports itself running many times over; only the first
   // moves anything, so a card somebody drags back mid-run stays where they put it.
   const working = new Set<ThreadId>();
-  /** Threads whose run under way ships work a person approved. */
-  const shipping = new Set<ThreadId>();
+  /** Threads whose run under way ships approved work, and the issue it ships. */
+  const shipping = new Map<ThreadId, string>();
 
   const handle: BoardFlowReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "run.created") {
         const thread = yield* projections.findThread(event.threadId);
         if (thread === null) return;
-        const kind = yield* linkNamed(thread, event.payload.userMessageId);
-        if (kind === "ship") shipping.add(event.threadId);
+        const shipped = yield* linkNamed(thread, event.payload.userMessageId);
+        if (shipped !== null) shipping.set(event.threadId, shipped);
         return;
       }
       if (event.type === "run.updated") {
@@ -306,7 +354,11 @@ const make = Effect.gen(function* () {
         if (!isOver(status)) return;
         working.delete(event.threadId);
         // Shipping approved work closes the issue itself; its run is not a round of work.
-        if (shipping.delete(event.threadId)) return;
+        const shipped = shipping.get(event.threadId);
+        if (shipped !== undefined) {
+          shipping.delete(event.threadId);
+          return yield* afterShip(event.threadId, event.payload, shipped);
+        }
         if (status !== "completed") return;
         const thread = yield* projections.findThread(event.threadId);
         if (thread === null) return;

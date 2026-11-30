@@ -1,5 +1,6 @@
 import {
   BOARD_TRACKER_KIND,
+  boardLabelsToStore,
   MessageId,
   ProjectId,
   ThreadId,
@@ -89,6 +90,7 @@ const layerFor = (world: World) =>
             title: "the header",
             displayKey: input.key,
             state: { name: world.states.get(input.key) },
+            labels: [],
             comments: world.comments.map((body, index) => ({
               body,
               createdAt: `2026-11-28T10:00:0${index}.000Z`,
@@ -96,6 +98,10 @@ const layerFor = (world: World) =>
           } as never as IssueDetail),
         comment: (input) => Effect.sync(() => void world.comments.push(input.body)),
         setState: (input) => Effect.sync(() => void world.states.set(input.key, input.state)),
+        update: (input) =>
+          Effect.sync(() => {
+            world.labels = boardLabelsToStore(world.labels, input.labels ?? []);
+          }),
         projectScope: () => Effect.succeed(SCOPE),
         linkMetadata: (input) =>
           world.states.has(input.key)
@@ -391,18 +397,42 @@ describe("BoardFlowReactor", () => {
     });
   });
 
-  it.effect("leaves an approved issue in review while its agent ships it", () => {
-    const world = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
-    world.labels = ["autopilot:done"];
-    world.message = "Approved: ship WEB-1. A person reviewed this work and approved it.";
-    return Effect.gen(function* () {
-      yield* play(world, [
+  it.effect(
+    "marks shipping that stopped short, with the agent's reason, and clears it once shipped",
+    () => {
+      const world = makeWorld({ "WEB-1": "In Review" }, ["WEB-1"]);
+      world.labels = ["autopilot:done"];
+      world.message = "Approved: ship WEB-1. It was reviewed and approved.";
+      const ship = (outcome: () => void) => [
         run("run.created", "queued"),
         run("run.updated", "running"),
+        outcome,
         run("run.updated", "completed"),
-      ]);
-      assert.strictEqual(world.states.get("WEB-1"), "In Review");
-      assert.deepStrictEqual(world.launched, []);
-    });
-  });
+      ];
+      return Effect.gen(function* () {
+        yield* play(
+          world,
+          ship(() => {
+            world.message = "The merge is blocked: main has a conflict in src/app.ts.";
+          }),
+        );
+        assert.strictEqual(world.states.get("WEB-1"), "In Review");
+        assert.deepStrictEqual(world.launched, []);
+        assert.include(world.labels, "ship:blocked");
+        assert.strictEqual(
+          world.comments.at(-1),
+          "Shipping stopped: The merge is blocked: main has a conflict in src/app.ts.",
+        );
+
+        world.message = "Approved: ship WEB-1. It was reviewed and approved.";
+        yield* play(
+          world,
+          ship(() => world.states.set("WEB-1", "Done")),
+        );
+        assert.notInclude(world.labels, "ship:blocked");
+        assert.include(world.labels, "autopilot:done");
+        assert.strictEqual(world.comments.length, 1);
+      });
+    },
+  );
 });

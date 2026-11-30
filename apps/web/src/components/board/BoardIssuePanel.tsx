@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
-import { EnvironmentId, ThreadId, type IssueTrackerKind, type ProjectId } from "@t3tools/contracts";
+import {
+  boardInternalLabelKind,
+  EnvironmentId,
+  ThreadId,
+  type IssueTrackerKind,
+  type ProjectId,
+} from "@t3tools/contracts";
 import { useEffect, useEffectEvent, type ReactNode } from "react";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -210,7 +216,17 @@ export function BoardIssuePanel({
               <IssueDetailPanel
                 key={`${environmentId}:${issue.id}`}
                 environmentId={environmentId}
-                listEntry={entry}
+                listEntry={
+                  entry === null
+                    ? null
+                    : {
+                        ...entry,
+                        // The issue's own view leaves the board's bookkeeping out, and so does its stand-in.
+                        labels: entry.labels.filter(
+                          (label) => boardInternalLabelKind(label.name) === null,
+                        ),
+                      }
+                }
                 reference={{
                   projectId: issue.projectId as ProjectId,
                   tracker: issue.tracker as IssueTrackerKind,

@@ -4,6 +4,7 @@ import {
   BOARD_PRIORITIES,
   BOARD_WORKFLOW,
   boardAutopilotOf,
+  boardShipBlocked,
   boardCycleOf,
   boardPriorityOf,
   isBoardFieldLabel,
@@ -25,6 +26,7 @@ import {
   SignalHighIcon,
   SignalLowIcon,
   SignalMediumIcon,
+  TriangleAlertIcon,
   Undo2Icon,
   type LucideIcon,
 } from "lucide-react";
@@ -87,6 +89,7 @@ function BoardCardBody({
   const priority = boardPriorityOf(entry.labels);
   const cycle = boardCycleOf(entry.labels);
   const autopilot = boardAutopilotOf(entry.labels);
+  const shipBlocked = boardShipBlocked(entry.labels);
   const tags = entry.labels.filter((label) => !isBoardFieldLabel(label.name));
   const presentation = priority === null ? null : BOARD_PRIORITY_PRESENTATION[priority];
   // Another tracker's card wears that tracker's mark where a board card shows its priority.
@@ -116,6 +119,14 @@ function BoardCardBody({
         {showProject ? <span className="truncate">· {entry.projectTitle}</span> : null}
       </span>
       <span className="line-clamp-3 text-sm text-foreground">{entry.title}</span>
+      {shipBlocked ? (
+        <Badge size="sm" variant="error" className="self-start">
+          <TriangleAlertIcon aria-hidden />
+          <T context="approved work on this issue could not be merged or pushed">
+            Shipping stopped
+          </T>
+        </Badge>
+      ) : null}
       {tags.length > 0 || cycle !== null || autopilot !== null ? (
         <span className="flex min-w-0 flex-wrap items-center gap-1">
           {autopilot === null ? null : (
