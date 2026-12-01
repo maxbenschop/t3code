@@ -2,7 +2,7 @@ import { boardSearchFromUrl, type BoardSearch } from "./board.logic";
 
 const STORAGE_KEY = "t3code:board:last-view";
 
-/** The view worth coming back to: project, cycle, trackers and order. A search is of the moment. */
+/** The view worth coming back to: project, cycle, trackers, order and layout. A search is of the moment. */
 export function boardViewToRemember(search: BoardSearch): BoardSearch {
   return {
     ...(search.boardEnvironmentId && search.boardProjectId
@@ -11,6 +11,7 @@ export function boardViewToRemember(search: BoardSearch): BoardSearch {
     ...(search.cycle ? { cycle: search.cycle } : {}),
     ...(search.boardOnly ? { boardOnly: true as const } : {}),
     ...(search.boardSort ? { boardSort: search.boardSort } : {}),
+    ...(search.boardView ? { boardView: search.boardView } : {}),
   };
 }
 

@@ -66,6 +66,8 @@ interface World {
   /** Issues as the board reports them reaching Done. */
   finished: ReadonlyArray<{ scope: string; key: string; at: string }>;
   settled: Array<string>;
+  /** Chats noted on issues' activity, as `KEY thread`. */
+  chats: Array<string>;
   /** Runs after each settle, so a test can wait for the ones it expects. */
   afterSettle: Effect.Effect<void>;
 }
@@ -88,6 +90,7 @@ const makeWorld = (states: Record<string, string>, linked: ReadonlyArray<string>
   linkedThreads: [{ id: WORKER_ID, settled: false, archivedAt: null }],
   finished: [],
   settled: [],
+  chats: [],
   afterSettle: Effect.void,
 });
 
@@ -176,6 +179,8 @@ const layerFor = (world: World) =>
             scopeFor: () => Effect.succeed(null),
             storedLabels: () => Effect.succeed(world.labels),
             finished: Stream.fromIterable(world.finished),
+            recordChat: (input: { key: string; threadId: string }) =>
+              Effect.sync(() => void world.chats.push(`${input.key} ${input.threadId}`)),
           }) as never,
       } as never),
     ),
@@ -694,6 +699,25 @@ describe("BoardFlowReactor", () => {
         }),
       ).pipe(Effect.provide(layerFor(world)));
       assert.deepStrictEqual(world.settled.toSorted(), ["review-web-1", "second-worker", "worker"]);
+    });
+  });
+
+  it.effect("notes on an issue's activity each chat that works on or reviews it", () => {
+    const worker = makeWorld({ "WEB-1": "Todo" }, ["WEB-1"]);
+    const reviewer = makeWorld({ "WEB-1": "In Review" });
+    reviewer.title = "Review WEB-1: the header";
+    reviewer.message = "Independent review of WEB-1: the header";
+    return Effect.gen(function* () {
+      yield* play(worker, [threadEvent("thread.issue-synced", worker)]);
+      assert.deepStrictEqual(worker.chats, ["WEB-1 thread-1"]);
+      // A review's first run, whatever run the other tests left the counter on.
+      const firstRun = run("run.created", "queued");
+      const reviewStarted = {
+        ...firstRun,
+        payload: { ...firstRun.payload, ordinal: 1 },
+      } as OrchestrationV2DomainEvent;
+      yield* play(reviewer, [reviewStarted]);
+      assert.deepStrictEqual(reviewer.chats, ["WEB-1 thread-1"]);
     });
   });
 });

@@ -469,6 +469,38 @@ const make = Effect.gen(function* () {
     return scope.tracker === BOARD_TRACKER_KIND ? { ...scope, key } : null;
   });
 
+  /** Notes on each board issue the thread is linked to that the thread worked on it. */
+  const recordChats = Effect.fn("BoardFlowReactor.recordChats")(function* (
+    thread: OrchestrationV2AppThread,
+  ) {
+    if (!isBoardIssueTracker(boardTracker)) return;
+    for (const link of boardLinks(thread)) {
+      yield* boardTracker.recordChat({
+        scope: link.scope,
+        key: link.key,
+        threadId: thread.id,
+        title: thread.title,
+      });
+    }
+  });
+
+  /** A review is linked to nothing; its title names the issue whose activity it belongs on. */
+  const recordReview = Effect.fn("BoardFlowReactor.recordReview")(function* (
+    reviewer: OrchestrationV2AppThread,
+  ) {
+    if (!isBoardIssueTracker(boardTracker)) return;
+    const key = boardKeysIn(reviewer.title.split(":", 1)[0] ?? "")[0];
+    if (key === undefined) return;
+    const scope = yield* issues.projectScope(reviewer.projectId, { key });
+    if (scope.tracker !== BOARD_TRACKER_KIND) return;
+    yield* boardTracker.recordChat({
+      scope: scope.scope,
+      key,
+      threadId: reviewer.id,
+      title: reviewer.title,
+    });
+  });
+
   /**
    * Settles the chats an issue used once it is done: every thread linked to it and every review
    * of it. An agent still running, such as the one that just shipped it, settles when its turn ends.
@@ -531,6 +563,7 @@ const make = Effect.gen(function* () {
         if (event.payload.ordinal !== 1) return;
         const thread = yield* projections.findThread(event.threadId);
         if (thread === null) return;
+        if (isBoardReviewTitle(thread.title)) return yield* recordReview(thread);
         yield* linkNamed(thread, event.payload.userMessageId);
         return;
       }
@@ -594,6 +627,7 @@ const make = Effect.gen(function* () {
         return;
       }
       if (event.type === "thread.issue-synced") {
+        yield* recordChats(event.payload);
         // Linked mid-run, by the agent or by hand: the work is already under way.
         if (working.has(event.threadId)) yield* advance(event.payload, "working");
         return;

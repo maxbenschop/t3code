@@ -4,6 +4,7 @@ import {
   BOARD_PRIORITIES,
   BOARD_WORKFLOW,
   boardAutopilotOf,
+  boardBlockersOf,
   boardReviewState,
   boardShipState,
   boardCycleOf,
@@ -14,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import {
   ArrowRightIcon,
+  BanIcon,
   CheckIcon,
   BotIcon,
   CircleAlertIcon,
@@ -33,8 +35,8 @@ import {
   Undo2Icon,
   type LucideIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
-import { memo } from "react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { memo, useEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -46,6 +48,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Menu,
+  MenuCheckboxItem,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
@@ -78,25 +81,81 @@ export const BOARD_PRIORITY_PRESENTATION = {
 const NO_PRIORITY = "none";
 const NO_CYCLE = "";
 
+/** The marks that say a card waits on something: a blocker, shipping, or a person's review. */
+export function BoardStatusBadges({
+  entry,
+  blockers,
+}: {
+  entry: EnvironmentIssueEntry;
+  /** The issue's blockers that are not done yet. */
+  blockers: ReadonlyArray<string>;
+}) {
+  const shipState = boardShipState(entry.labels);
+  // Only while it waits in review: the mark outlives the review once the card moves on.
+  const reviewState =
+    shipState === null && entry.state.name === "In Review" ? boardReviewState(entry.labels) : null;
+  return (
+    <>
+      {blockers.length > 0 && entry.state.category === "open" ? (
+        <Badge size="sm" variant="warning" className="max-w-full self-start">
+          <BanIcon aria-hidden />
+          <span className="truncate">
+            <T context="this issue waits until the named issues are done">
+              Blocked by <Var>{blockers.join(", ")}</Var>
+            </T>
+          </span>
+        </Badge>
+      ) : null}
+      {reviewState === "stopped" ? (
+        <Badge size="sm" variant="warning" className="self-start">
+          <TriangleAlertIcon aria-hidden />
+          <T context="the board's automatic review gave up on this issue and waits for a person">
+            Autopilot stopped · needs you
+          </T>
+        </Badge>
+      ) : null}
+      {reviewState === "passed" ? (
+        <Badge size="sm" variant="success" className="self-start">
+          <ShieldCheckIcon aria-hidden />
+          <T context="an AI review passed this work, and a person's review is next">
+            AI approved · needs you
+          </T>
+        </Badge>
+      ) : null}
+      {shipState === "pending" ? (
+        <Badge size="sm" variant="info" className="self-start">
+          <LoaderCircleIcon aria-hidden />
+          <T context="approved work on this issue is being pushed and merged">Shipping…</T>
+        </Badge>
+      ) : null}
+      {shipState === "blocked" ? (
+        <Badge size="sm" variant="error" className="self-start">
+          <TriangleAlertIcon aria-hidden />
+          <T context="approved work on this issue could not be merged or pushed">
+            Shipping stopped
+          </T>
+        </Badge>
+      ) : null}
+    </>
+  );
+}
+
 function BoardCardBody({
   entry,
   showProject,
   linkedThreads,
+  blockers,
 }: {
   entry: EnvironmentIssueEntry;
   showProject: boolean;
   linkedThreads: Pick<BoardLinkedThreads, "count" | "activity"> | undefined;
+  blockers: ReadonlyArray<string>;
 }) {
   const resolve = useMessages();
   const gt = useGT();
   const priority = boardPriorityOf(entry.labels);
   const cycle = boardCycleOf(entry.labels);
   const autopilot = boardAutopilotOf(entry.labels);
-  const shipState = boardShipState(entry.labels);
-  const shipBlocked = shipState === "blocked";
-  // Only while it waits in review: the mark outlives the review once the card moves on.
-  const reviewState =
-    shipState === null && entry.state.name === "In Review" ? boardReviewState(entry.labels) : null;
   const tags = entry.labels.filter((label) => !isBoardFieldLabel(label.name));
   const presentation = priority === null ? null : BOARD_PRIORITY_PRESENTATION[priority];
   // Another tracker's card wears that tracker's mark where a board card shows its priority.
@@ -126,36 +185,7 @@ function BoardCardBody({
         {showProject ? <span className="truncate">· {entry.projectTitle}</span> : null}
       </span>
       <span className="line-clamp-3 text-sm text-foreground">{entry.title}</span>
-      {reviewState === "stopped" ? (
-        <Badge size="sm" variant="warning" className="self-start">
-          <TriangleAlertIcon aria-hidden />
-          <T context="the board's automatic review gave up on this issue and waits for a person">
-            Autopilot stopped · needs you
-          </T>
-        </Badge>
-      ) : null}
-      {reviewState === "passed" ? (
-        <Badge size="sm" variant="success" className="self-start">
-          <ShieldCheckIcon aria-hidden />
-          <T context="an AI review passed this work, and a person's review is next">
-            AI approved · needs you
-          </T>
-        </Badge>
-      ) : null}
-      {shipState === "pending" ? (
-        <Badge size="sm" variant="info" className="self-start">
-          <LoaderCircleIcon aria-hidden />
-          <T context="approved work on this issue is being pushed and merged">Shipping…</T>
-        </Badge>
-      ) : null}
-      {shipBlocked ? (
-        <Badge size="sm" variant="error" className="self-start">
-          <TriangleAlertIcon aria-hidden />
-          <T context="approved work on this issue could not be merged or pushed">
-            Shipping stopped
-          </T>
-        </Badge>
-      ) : null}
+      <BoardStatusBadges entry={entry} blockers={blockers} />
       {tags.length > 0 || cycle !== null || autopilot !== null ? (
         <span className="flex min-w-0 flex-wrap items-center gap-1">
           {autopilot === null ? null : (
@@ -234,51 +264,288 @@ const CARD_CLASS =
 export function BoardCardPreview({ entry }: { entry: EnvironmentIssueEntry }) {
   return (
     <div className={cn(CARD_CLASS, "cursor-grabbing shadow-lg")}>
-      <BoardCardBody entry={entry} showProject={false} linkedThreads={undefined} />
+      <BoardCardBody entry={entry} showProject={false} linkedThreads={undefined} blockers={[]} />
     </div>
   );
 }
 
-function BoardCardImpl({
-  entry,
-  showProject,
-  linkedThreads,
-  cycles,
-  canWrite,
-  onOpen,
-  onPriority,
-  onCycle,
-  onStartThread,
-  onReview,
-  onApprove,
-  onRequestChanges,
-  onOpenThread,
-  onMove,
-}: {
+/** What every card and list row can do, wherever it is drawn. */
+export interface BoardCardActionProps {
   entry: EnvironmentIssueEntry;
-  /** Only when the board spans more than one project, where the key alone may not place it. */
-  showProject: boolean;
   linkedThreads: Pick<BoardLinkedThreads, "count" | "activity"> | undefined;
   cycles: ReadonlyArray<string>;
+  /** The issues of the same board this one could wait on. */
+  blockerOptions: ReadonlyArray<Pick<EnvironmentIssueEntry, "displayKey" | "title">>;
   canWrite: boolean;
-  onOpen: (entry: EnvironmentIssueEntry) => void;
   onPriority: (entry: EnvironmentIssueEntry, priority: BoardPriority | null) => void;
   onCycle: (entry: EnvironmentIssueEntry, cycle: string | null) => void;
+  onBlockers: (entry: EnvironmentIssueEntry, keys: ReadonlyArray<string>) => void;
   onStartThread: (entry: EnvironmentIssueEntry) => void;
   onReview: (entry: EnvironmentIssueEntry) => void;
   onApprove: (entry: EnvironmentIssueEntry) => void;
   onRequestChanges: (entry: EnvironmentIssueEntry) => void;
   onOpenThread: (entry: EnvironmentIssueEntry) => void;
   onMove: (entry: EnvironmentIssueEntry, column: IssueState) => void;
-}) {
+}
+
+/** The buttons a card shows on hover or focus, and its menu. */
+export function BoardCardActions({
+  entry,
+  linkedThreads,
+  cycles,
+  blockerOptions,
+  canWrite,
+  onPriority,
+  onCycle,
+  onBlockers,
+  onStartThread,
+  onReview,
+  onApprove,
+  onRequestChanges,
+  onOpenThread,
+  onMove,
+  className,
+}: BoardCardActionProps & { className?: string }) {
   const gt = useGT();
   const resolve = useMessages();
+  const priority = boardPriorityOf(entry.labels);
+  const cycle = boardCycleOf(entry.labels);
+  const blockers = boardBlockersOf(entry.labels);
+  // A blocker that is done or gone still shows, so it can be taken off.
+  const blockerKeys = [
+    ...new Set([...blockerOptions.map((option) => option.displayKey.toUpperCase()), ...blockers]),
+  ];
+  const titleOf = new Map(
+    blockerOptions.map((option) => [option.displayKey.toUpperCase(), option.title]),
+  );
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-0.5 rounded-md bg-card opacity-0 group-focus-within/board-card:opacity-100 group-hover/board-card:opacity-100 has-[[data-popup-open]]:opacity-100",
+        className,
+      )}
+    >
+      {linkedThreads === undefined ? null : (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Open the thread working on {key}", { key: entry.displayKey })}
+              onClick={() => onOpenThread(entry)}
+            >
+              <MessagesSquareIcon />
+            </Button>
+          }
+          label={gt("Open thread")}
+        />
+      )}
+      {canBoardReview(entry) ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Review {key} with AI", { key: entry.displayKey })}
+              onClick={() => onReview(entry)}
+            >
+              <ScanSearchIcon />
+            </Button>
+          }
+          label={gt("Review with AI")}
+        />
+      ) : null}
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={gt("Hand {key} to an agent", { key: entry.displayKey })}
+            onClick={() => onStartThread(entry)}
+          >
+            <BotIcon />
+          </Button>
+        }
+        label={gt("Hand to agent")}
+      />
+      <Menu>
+        <MenuTrigger
+          aria-label={gt("Actions for {key}", { key: entry.displayKey })}
+          render={<Button size="icon-xs" variant="ghost" />}
+        >
+          <EllipsisIcon />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuItem onClick={() => onStartThread(entry)}>
+            <BotIcon />
+            <T>Hand to agent</T>
+          </MenuItem>
+          {canBoardReview(entry) ? (
+            <>
+              <MenuItem onClick={() => onReview(entry)}>
+                <ScanSearchIcon />
+                <T>Review with AI</T>
+              </MenuItem>
+              <MenuSeparator />
+              <MenuItem onClick={() => onApprove(entry)}>
+                <CheckIcon />
+                <T context="menu item, accepts work that is in review">Approve</T>
+              </MenuItem>
+              <MenuItem onClick={() => onRequestChanges(entry)}>
+                <Undo2Icon />
+                <T>Request changes…</T>
+              </MenuItem>
+            </>
+          ) : null}
+          {linkedThreads === undefined ? null : (
+            <MenuItem onClick={() => onOpenThread(entry)}>
+              <MessagesSquareIcon />
+              <T>Open thread</T>
+            </MenuItem>
+          )}
+          {canWrite ? (
+            <>
+              <MenuSeparator />
+              <MenuSub>
+                <MenuSubTrigger>
+                  <ArrowRightIcon />
+                  <T context="menu, moves an issue to another column">Move to</T>
+                </MenuSubTrigger>
+                <MenuSubPopup>
+                  <MenuRadioGroup
+                    value={boardColumnOf(entry)}
+                    onValueChange={(next) => {
+                      const column = BOARD_WORKFLOW.find((state) => state.name === next);
+                      if (column !== undefined) onMove(entry, column);
+                    }}
+                  >
+                    {BOARD_WORKFLOW.map((state) => (
+                      <MenuRadioItem key={state.name} value={state.name} closeOnClick>
+                        {state.name}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuSubPopup>
+              </MenuSub>
+            </>
+          ) : null}
+          {canWrite && isBoardEntry(entry) ? (
+            <>
+              <MenuSeparator />
+              <MenuSub>
+                <MenuSubTrigger>
+                  <SignalHighIcon />
+                  <T context="issue field">Priority</T>
+                </MenuSubTrigger>
+                <MenuSubPopup>
+                  <MenuRadioGroup
+                    value={priority ?? NO_PRIORITY}
+                    onValueChange={(next) =>
+                      onPriority(
+                        entry,
+                        BOARD_PRIORITIES.find((candidate) => candidate === next) ?? null,
+                      )
+                    }
+                  >
+                    <MenuRadioItem value={NO_PRIORITY}>
+                      <T>No priority</T>
+                    </MenuRadioItem>
+                    {BOARD_PRIORITIES.map((candidate) => (
+                      <MenuRadioItem key={candidate} value={candidate}>
+                        {resolve(BOARD_PRIORITY_PRESENTATION[candidate].label)}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuSubPopup>
+              </MenuSub>
+              {cycles.length > 0 ? (
+                <MenuSub>
+                  <MenuSubTrigger>
+                    <RefreshCwIcon />
+                    <T context="issue field, a time-boxed sprint">Cycle</T>
+                  </MenuSubTrigger>
+                  <MenuSubPopup>
+                    <MenuGroup>
+                      <MenuGroupLabel>
+                        <T>Move to cycle</T>
+                      </MenuGroupLabel>
+                      <MenuRadioGroup
+                        value={cycle ?? NO_CYCLE}
+                        onValueChange={(next) => onCycle(entry, next === NO_CYCLE ? null : next)}
+                      >
+                        <MenuRadioItem value={NO_CYCLE}>
+                          <T>No cycle</T>
+                        </MenuRadioItem>
+                        {cycles.map((candidate) => (
+                          <MenuRadioItem key={candidate} value={candidate}>
+                            {candidate}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuGroup>
+                  </MenuSubPopup>
+                </MenuSub>
+              ) : null}
+              {blockerKeys.length > 0 ? (
+                <MenuSub>
+                  <MenuSubTrigger>
+                    <BanIcon />
+                    <T context="menu, the issues this one waits on">Blocked by</T>
+                  </MenuSubTrigger>
+                  <MenuSubPopup className="max-h-80 overflow-y-auto">
+                    {blockerKeys.map((key) => (
+                      <MenuCheckboxItem
+                        key={key}
+                        checked={blockers.includes(key)}
+                        onCheckedChange={(checked) =>
+                          onBlockers(
+                            entry,
+                            checked
+                              ? [...blockers, key]
+                              : blockers.filter((blocker) => blocker !== key),
+                          )
+                        }
+                      >
+                        <span className="font-mono text-muted-foreground">{key}</span>
+                        <span className="max-w-56 truncate">{titleOf.get(key) ?? ""}</span>
+                      </MenuCheckboxItem>
+                    ))}
+                  </MenuSubPopup>
+                </MenuSub>
+              ) : null}
+            </>
+          ) : null}
+        </MenuPopup>
+      </Menu>
+    </div>
+  );
+}
+
+function BoardCardImpl({
+  showProject,
+  blockers,
+  focused,
+  onOpen,
+  ...actions
+}: BoardCardActionProps & {
+  /** Only when the board spans more than one project, where the key alone may not place it. */
+  showProject: boolean;
+  /** The issue's blockers that are not done yet. */
+  blockers: ReadonlyArray<string>;
+  /** The card the keyboard is on. */
+  focused: boolean;
+  onOpen: (entry: EnvironmentIssueEntry) => void;
+}) {
+  const { entry, linkedThreads, canWrite } = actions;
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: boardCardId(entry),
     disabled: !canWrite,
   });
-  const priority = boardPriorityOf(entry.labels);
-  const cycle = boardCycleOf(entry.labels);
+  const ref = useRef<HTMLButtonElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the card the keyboard moved to in view
+  useEffect(() => {
+    if (focused) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [focused]);
   return (
     <div
       ref={setNodeRef}
@@ -287,183 +554,25 @@ function BoardCardImpl({
       {...listeners}
     >
       <button
+        ref={ref}
         type="button"
+        data-board-focused={focused || undefined}
         onClick={() => onOpen(entry)}
         className={cn(
           CARD_CLASS,
           "hover:border-ring/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+          focused && "border-ring/60 ring-2 ring-ring/40 ring-inset",
           canWrite && "cursor-grab",
         )}
       >
-        <BoardCardBody entry={entry} showProject={showProject} linkedThreads={linkedThreads} />
-      </button>
-      <div className="absolute end-1.5 top-1.5 flex items-center gap-0.5 rounded-md bg-card opacity-0 group-focus-within/board-card:opacity-100 group-hover/board-card:opacity-100 has-[[data-popup-open]]:opacity-100">
-        {linkedThreads === undefined ? null : (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt("Open the thread working on {key}", { key: entry.displayKey })}
-                onClick={() => onOpenThread(entry)}
-              >
-                <MessagesSquareIcon />
-              </Button>
-            }
-            label={gt("Open thread")}
-          />
-        )}
-        {canBoardReview(entry) ? (
-          <SharedTooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt("Review {key} with AI", { key: entry.displayKey })}
-                onClick={() => onReview(entry)}
-              >
-                <ScanSearchIcon />
-              </Button>
-            }
-            label={gt("Review with AI")}
-          />
-        ) : null}
-        <SharedTooltipTrigger
-          render={
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt("Hand {key} to an agent", { key: entry.displayKey })}
-              onClick={() => onStartThread(entry)}
-            >
-              <BotIcon />
-            </Button>
-          }
-          label={gt("Hand to agent")}
+        <BoardCardBody
+          entry={entry}
+          showProject={showProject}
+          linkedThreads={linkedThreads}
+          blockers={blockers}
         />
-        <Menu>
-          <MenuTrigger
-            aria-label={gt("Actions for {key}", { key: entry.displayKey })}
-            render={<Button size="icon-xs" variant="ghost" />}
-          >
-            <EllipsisIcon />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem onClick={() => onStartThread(entry)}>
-              <BotIcon />
-              <T>Hand to agent</T>
-            </MenuItem>
-            {canBoardReview(entry) ? (
-              <>
-                <MenuItem onClick={() => onReview(entry)}>
-                  <ScanSearchIcon />
-                  <T>Review with AI</T>
-                </MenuItem>
-                <MenuSeparator />
-                <MenuItem onClick={() => onApprove(entry)}>
-                  <CheckIcon />
-                  <T context="menu item, accepts work that is in review">Approve</T>
-                </MenuItem>
-                <MenuItem onClick={() => onRequestChanges(entry)}>
-                  <Undo2Icon />
-                  <T>Request changes…</T>
-                </MenuItem>
-              </>
-            ) : null}
-            {linkedThreads === undefined ? null : (
-              <MenuItem onClick={() => onOpenThread(entry)}>
-                <MessagesSquareIcon />
-                <T>Open thread</T>
-              </MenuItem>
-            )}
-            {canWrite ? (
-              <>
-                <MenuSeparator />
-                <MenuSub>
-                  <MenuSubTrigger>
-                    <ArrowRightIcon />
-                    <T context="menu, moves an issue to another column">Move to</T>
-                  </MenuSubTrigger>
-                  <MenuSubPopup>
-                    <MenuRadioGroup
-                      value={boardColumnOf(entry)}
-                      onValueChange={(next) => {
-                        const column = BOARD_WORKFLOW.find((state) => state.name === next);
-                        if (column !== undefined) onMove(entry, column);
-                      }}
-                    >
-                      {BOARD_WORKFLOW.map((state) => (
-                        <MenuRadioItem key={state.name} value={state.name} closeOnClick>
-                          {state.name}
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuSubPopup>
-                </MenuSub>
-              </>
-            ) : null}
-            {canWrite && isBoardEntry(entry) ? (
-              <>
-                <MenuSeparator />
-                <MenuSub>
-                  <MenuSubTrigger>
-                    <SignalHighIcon />
-                    <T context="issue field">Priority</T>
-                  </MenuSubTrigger>
-                  <MenuSubPopup>
-                    <MenuRadioGroup
-                      value={priority ?? NO_PRIORITY}
-                      onValueChange={(next) =>
-                        onPriority(
-                          entry,
-                          BOARD_PRIORITIES.find((candidate) => candidate === next) ?? null,
-                        )
-                      }
-                    >
-                      <MenuRadioItem value={NO_PRIORITY}>
-                        <T>No priority</T>
-                      </MenuRadioItem>
-                      {BOARD_PRIORITIES.map((candidate) => (
-                        <MenuRadioItem key={candidate} value={candidate}>
-                          {resolve(BOARD_PRIORITY_PRESENTATION[candidate].label)}
-                        </MenuRadioItem>
-                      ))}
-                    </MenuRadioGroup>
-                  </MenuSubPopup>
-                </MenuSub>
-                {cycles.length > 0 ? (
-                  <MenuSub>
-                    <MenuSubTrigger>
-                      <RefreshCwIcon />
-                      <T context="issue field, a time-boxed sprint">Cycle</T>
-                    </MenuSubTrigger>
-                    <MenuSubPopup>
-                      <MenuGroup>
-                        <MenuGroupLabel>
-                          <T>Move to cycle</T>
-                        </MenuGroupLabel>
-                        <MenuRadioGroup
-                          value={cycle ?? NO_CYCLE}
-                          onValueChange={(next) => onCycle(entry, next === NO_CYCLE ? null : next)}
-                        >
-                          <MenuRadioItem value={NO_CYCLE}>
-                            <T>No cycle</T>
-                          </MenuRadioItem>
-                          {cycles.map((candidate) => (
-                            <MenuRadioItem key={candidate} value={candidate}>
-                              {candidate}
-                            </MenuRadioItem>
-                          ))}
-                        </MenuRadioGroup>
-                      </MenuGroup>
-                    </MenuSubPopup>
-                  </MenuSub>
-                ) : null}
-              </>
-            ) : null}
-          </MenuPopup>
-        </Menu>
-      </div>
+      </button>
+      <BoardCardActions {...actions} className="absolute end-1.5 top-1.5" />
     </div>
   );
 }

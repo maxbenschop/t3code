@@ -16,8 +16,13 @@ import {
   boardMoveTarget,
   boardScopes,
   boardWithLabelColors,
+  boardBlockerCandidates,
+  boardKeyboardOrder,
+  boardOpenBlockers,
+  boardSearchFromUrl,
+  boardStepFocus,
 } from "./board.logic";
-import { boardPriorityOf } from "@t3tools/contracts";
+import { boardBlockersOf, boardPriorityOf, withBoardBlockers } from "@t3tools/contracts";
 
 const ENVIRONMENT = "env-1" as EnvironmentId;
 
@@ -248,5 +253,57 @@ describe("board", () => {
       of("priority: low"),
     ]).toEqual(["urgent", "high", "medium", "low"]);
     expect(of("priority: someday")).toBeNull();
+  });
+});
+
+describe("blockers", () => {
+  it("holds an issue up only while a blocker it can see is not done", () => {
+    const blocked = issue(1, "Todo", ["blocked-by:web-2", "blocked-by:WEB-3", "blocked-by:WEB-9"]);
+    const entries = [blocked, issue(2, "In Progress"), issue(3, "Done")];
+    // WEB-9 is not on the board any more, so it holds nothing up.
+    expect(boardOpenBlockers(blocked, entries)).toEqual(["WEB-2"]);
+    expect(boardOpenBlockers(issue(4, "Todo"), entries)).toEqual([]);
+  });
+
+  it("offers the board's other open issues as blockers, lowest number first", () => {
+    const entries = [issue(3, "Todo"), issue(1, "Todo"), issue(2, "Done"), issue(4, "Backlog")];
+    expect(boardBlockerCandidates(issue(1, "Todo"), entries).map((e) => e.displayKey)).toEqual([
+      "WEB-3",
+      "WEB-4",
+    ]);
+  });
+
+  it("replaces an issue's blockers, and clears them with none", () => {
+    expect(withBoardBlockers(["bug", "blocked-by:WEB-1"], ["web-2", "WEB-3", "WEB-2"])).toEqual([
+      "bug",
+      "blocked-by:WEB-2",
+      "blocked-by:WEB-3",
+    ]);
+    expect(withBoardBlockers(["bug", "blocked-by:WEB-1"], [])).toEqual(["bug", "blocked-by:off"]);
+    expect(boardBlockersOf([{ name: "blocked-by:off" }, { name: "Blocked-By: web-5" }])).toEqual([
+      "WEB-5",
+    ]);
+  });
+});
+
+describe("keyboard", () => {
+  it("walks the cards column by column and stays at the ends", () => {
+    const columns = boardColumns(
+      [issue(2, "Todo"), issue(1, "Backlog"), issue(3, "Todo")],
+      { query: "", cycle: null },
+      new Map(),
+    );
+    const order = boardKeyboardOrder(columns);
+    expect(order.map((id) => id.split("WEB-")[1])).toEqual(["1", "2", "3"]);
+    expect(boardStepFocus(order, null, 1)).toBe(order[0]);
+    expect(boardStepFocus(order, null, -1)).toBe(order[2]);
+    expect(boardStepFocus(order, order[0]!, -1)).toBe(order[0]);
+    expect(boardStepFocus(order, order[1]!, 1)).toBe(order[2]);
+    expect(boardStepFocus([], null, 1)).toBeNull();
+  });
+
+  it("reads the list layout from the address, and the board as the default", () => {
+    expect(boardSearchFromUrl({ boardView: "list" }).boardView).toBe("list");
+    expect(boardSearchFromUrl({ boardView: "grid" }).boardView).toBeUndefined();
   });
 });

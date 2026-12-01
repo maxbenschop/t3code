@@ -18,7 +18,9 @@ import {
   BOARD_REVIEW_STOPPED_LABEL,
   BOARD_STAND_DOWN_PREFIX,
   boardReviewState,
+  boardBlockersOf,
   boardInternalLabelKind,
+  boardShipState,
   boardLabelsLeavingReview,
   boardLabelsToStore,
   boardPriorityLabel,
@@ -102,6 +104,13 @@ export interface BoardIssueTrackerApi extends IssueTrackerApi {
     readonly key: string;
     readonly at: string;
   }>;
+  /** Notes on the issue's activity that a chat worked on or reviewed it, once per chat. */
+  readonly recordChat: (input: {
+    readonly scope: string;
+    readonly key: string;
+    readonly threadId: string;
+    readonly title: string;
+  }) => Effect.Effect<void>;
   /** Null when the board database cannot be read, which leaves the project without a board. */
   readonly scopeFor: (project: {
     readonly id: string;
@@ -181,18 +190,70 @@ function toSummary(stored: BoardIssueStore.BoardIssueRow): TrackerIssueSummary {
   };
 }
 
+/** How a chat that worked on an issue is kept among its events: the thread, then its title. */
+const CHAT_EVENT = "chat";
+/** Who a recorded chat is shown as having acted: an agent, not the person at the machine. */
+const CHAT_ACTOR = "agent";
+
+/**
+ * An event as a reader should see it. The board's bookkeeping labels read as the step they mark
+ * (shipping, a review's pass, a blocker), a chat as the thread it was, and the rest of the
+ * bookkeeping is left out.
+ */
+function readableEvent(
+  row: BoardIssueStore.BoardEventRow,
+): { readonly kind: IssueEvent["kind"]; readonly detail: string | null } | null {
+  if (row.kind === CHAT_EVENT) {
+    const title = row.detail?.split("\n").slice(1).join(" ").trim();
+    return title ? { kind: "referenced", detail: title } : null;
+  }
+  const kind = EVENT_KINDS.find((candidate) => candidate === row.kind);
+  if (kind === undefined) return null;
+  if ((kind !== "labeled" && kind !== "unlabeled") || row.detail === null) {
+    return { kind, detail: row.detail };
+  }
+  const labels = [{ name: row.detail }];
+  switch (boardInternalLabelKind(row.detail)) {
+    case null:
+      return { kind, detail: row.detail };
+    case "blocked": {
+      const blocker = boardBlockersOf(labels)[0];
+      return blocker === undefined ? null : { kind, detail: `Blocked by ${blocker}` };
+    }
+    case "ship": {
+      if (kind !== "labeled") return null;
+      const ship = boardShipState(labels);
+      return ship === null
+        ? null
+        : { kind: "state-changed", detail: ship === "pending" ? "Shipping" : "Shipping stopped" };
+    }
+    case "review": {
+      if (kind !== "labeled") return null;
+      const review = boardReviewState(labels);
+      return review === null
+        ? null
+        : {
+            kind: "state-changed",
+            detail: review === "passed" ? "AI review passed" : "Autopilot stopped",
+          };
+    }
+    default:
+      return null;
+  }
+}
+
 function toEvents(rows: ReadonlyArray<BoardIssueStore.BoardEventRow>): ReadonlyArray<IssueEvent> {
   return rows.flatMap((row) => {
-    const kind = EVENT_KINDS.find((candidate) => candidate === row.kind);
-    return kind === undefined
+    const readable = readableEvent(row);
+    return readable === null
       ? []
       : [
           {
             id: TrimmedNonEmptyString.make(`event-${row.id}`),
-            kind,
+            kind: readable.kind,
             actor: toActor(row.actor),
             createdAt: IsoDateTime.make(row.createdAt),
-            detail: row.detail === null ? null : TrimmedNonEmptyString.make(row.detail),
+            detail: readable.detail === null ? null : TrimmedNonEmptyString.make(readable.detail),
           },
         ];
   });
@@ -257,6 +318,31 @@ export const make = Effect.gen(function* () {
     kind: BOARD_TRACKER_KIND,
     capabilities: CAPABILITIES,
     finished: Stream.fromPubSub(finishes),
+
+    recordChat: Effect.fn("BoardIssueTracker.recordChat")(
+      function* (input) {
+        const row = yield* requireIssue("recordChat", input);
+        const events = yield* store
+          .events({ scope: row.scope, number: row.number })
+          .pipe(Effect.mapError(storeFailed("recordChat")));
+        const mark = `${input.threadId}\n`;
+        if (events.some((event) => event.kind === CHAT_EVENT && event.detail?.startsWith(mark))) {
+          return;
+        }
+        const title = input.title.replace(/\s+/g, " ").trim() || input.threadId;
+        yield* store
+          .update({
+            scope: row.scope,
+            number: row.number,
+            patch: {},
+            events: [{ kind: CHAT_EVENT, detail: `${mark}${title}` }],
+            actor: CHAT_ACTOR,
+            at: yield* now,
+          })
+          .pipe(Effect.mapError(storeFailed("recordChat")));
+      },
+      Effect.catchCause((cause) => Effect.logWarning("recording a board chat failed", { cause })),
+    ),
 
     storedLabels: (input) =>
       requireIssue("getIssue", input).pipe(

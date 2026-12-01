@@ -64,6 +64,37 @@ export const BOARD_STAND_DOWN_PREFIX = "Autopilot stopped: ";
 /** Marks work in review that autopilot gave up on after its last allowed round. */
 export const BOARD_REVIEW_STOPPED_LABEL = `${REVIEW_LABEL_PREFIX}stopped`;
 
+/** Names an issue that must be done before this one is started (`blocked-by:WEB-3`), one each. */
+const BLOCKED_LABEL_PREFIX = "blocked-by:";
+/** Clears every blocker when it is among an issue's new labels. */
+const BOARD_BLOCKED_CLEAR_LABEL = `${BLOCKED_LABEL_PREFIX}off`;
+
+/** The keys of the issues an issue waits on, as `WEB-3`. */
+export function boardBlockersOf(
+  labels: ReadonlyArray<{ readonly name: string }>,
+): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      labels.flatMap((label) => {
+        const value = labelValue(label.name, BLOCKED_LABEL_PREFIX)?.toUpperCase();
+        return value === undefined || value === "OFF" ? [] : [value];
+      }),
+    ),
+  ];
+}
+
+/** The labels with the issue's blockers replaced by `keys`; none clears them all. */
+export function withBoardBlockers(
+  labels: ReadonlyArray<string>,
+  keys: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const kept = labels.filter((label) => labelValue(label, BLOCKED_LABEL_PREFIX) === null);
+  const named = [...new Set(keys.map((key) => key.trim().toUpperCase()).filter(Boolean))];
+  return named.length === 0
+    ? [...kept, BOARD_BLOCKED_CLEAR_LABEL]
+    : [...kept, ...named.map((key) => `${BLOCKED_LABEL_PREFIX}${key}`)];
+}
+
 /** Where AI review of work in review stands: passed, given up on, or neither. */
 export function boardReviewState(
   labels: ReadonlyArray<Pick<IssueLabel, "name">>,
@@ -184,8 +215,9 @@ const BOARD_AUTOPILOT_OFF_LABEL = `${AUTOPILOT_LABEL_PREFIX}off`;
  */
 export function boardInternalLabelKind(
   name: string,
-): "imported" | "autopilot" | "ship" | "review" | null {
+): "imported" | "autopilot" | "ship" | "review" | "blocked" | null {
   const lowered = name.toLowerCase();
+  if (lowered.startsWith(BLOCKED_LABEL_PREFIX)) return "blocked";
   if (lowered.startsWith(IMPORT_LABEL_PREFIX)) return "imported";
   if (lowered.startsWith(AUTOPILOT_LABEL_PREFIX)) return "autopilot";
   if (lowered.startsWith(SHIP_LABEL_PREFIX)) return "ship";
@@ -196,7 +228,7 @@ export function boardInternalLabelKind(
 /**
  * The labels to store when an issue's are replaced: bookkeeping the new set does not mention
  * stays, a mention replaces its kind, and an off request (`autopilot:off`, `ship:off`,
- * `review:off`) clears it.
+ * `review:off`, `blocked-by:off`) clears it.
  */
 export function boardLabelsToStore(
   stored: ReadonlyArray<string>,
@@ -213,7 +245,8 @@ export function boardLabelsToStore(
       return (
         lowered !== BOARD_AUTOPILOT_OFF_LABEL &&
         lowered !== BOARD_SHIP_CLEAR_LABEL &&
-        lowered !== BOARD_REVIEW_CLEAR_LABEL
+        lowered !== BOARD_REVIEW_CLEAR_LABEL &&
+        lowered !== BOARD_BLOCKED_CLEAR_LABEL
       );
     }),
     ...kept,
@@ -229,6 +262,7 @@ export function isBoardFieldLabel(name: string): boolean {
     AUTOPILOT_LABEL_PREFIX,
     SHIP_LABEL_PREFIX,
     REVIEW_LABEL_PREFIX,
+    BLOCKED_LABEL_PREFIX,
   ].some((prefix) => labelValue(name, prefix) !== null);
 }
 

@@ -210,4 +210,64 @@ describe("BoardIssueTracker", () => {
         expect(yield* labels()).not.toContain("review:stopped");
       }).pipe(Effect.provide(layer)),
   );
+
+  it.effect("tells the story of an issue in its activity, bookkeeping as readable steps", () =>
+    Effect.gen(function* () {
+      const board = yield* BoardIssueTracker.make;
+      const scope = (yield* board.scopeFor({ id: "project-1", title: "Web" })) ?? "";
+      yield* board.create!({
+        cwd: "/repo",
+        host: "board",
+        scope,
+        title: "Fix login",
+        body: "",
+        labels: ["autopilot:done"],
+        assignees: [],
+      });
+      const issue = target(scope, "WEB-1");
+      yield* board.setState!({ ...issue, state: "In Review" });
+      yield* board.update!({ ...issue, labels: ["review:passed"] });
+      yield* board.update!({ ...issue, labels: ["ship:pending"] });
+      yield* board.update!({ ...issue, labels: ["blocked-by:WEB-9"] });
+      yield* board.recordChat({ scope, key: "WEB-1", threadId: "t-1", title: "WEB-1: Fix login" });
+      yield* board.recordChat({ scope, key: "WEB-1", threadId: "t-1", title: "renamed" });
+      yield* board.recordChat({ scope, key: "WEB-1", threadId: "t-2", title: "Review WEB-1: x" });
+
+      const { events } = yield* board.getIssue(issue);
+      expect(events.map((event) => [event.kind, event.detail])).toEqual([
+        ["state-changed", "In Review"],
+        ["state-changed", "AI review passed"],
+        ["state-changed", "Shipping"],
+        ["labeled", "Blocked by WEB-9"],
+        ["referenced", "WEB-1: Fix login"],
+        ["referenced", "Review WEB-1: x"],
+      ]);
+      expect(events.at(-1)?.actor?.login).toBe("agent");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps an issue's blockers through label edits until they are cleared", () =>
+    Effect.gen(function* () {
+      const board = yield* BoardIssueTracker.make;
+      const scope = (yield* board.scopeFor({ id: "project-1", title: "Web" })) ?? "";
+      yield* board.create!({
+        cwd: "/repo",
+        host: "board",
+        scope,
+        title: "Fix login",
+        body: "",
+        labels: ["blocked-by:WEB-2", "blocked-by:WEB-3"],
+        assignees: [],
+      });
+      const issue = target(scope, "WEB-1");
+      yield* board.update!({ ...issue, labels: ["bug"] });
+      expect(yield* board.storedLabels(issue)).toEqual([
+        "bug",
+        "blocked-by:WEB-2",
+        "blocked-by:WEB-3",
+      ]);
+      yield* board.update!({ ...issue, labels: ["bug", "blocked-by:off"] });
+      expect(yield* board.storedLabels(issue)).toEqual(["bug"]);
+    }).pipe(Effect.provide(layer)),
+  );
 });

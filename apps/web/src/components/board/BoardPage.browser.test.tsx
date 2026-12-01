@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   navigate: vi.fn(),
   command: vi.fn(),
   refreshed: vi.fn(),
+  search: {} as Record<string, unknown>,
 }));
 
 const issue = (number: number, stateName: string, title: string, labels: string[] = []) => ({
@@ -52,7 +53,7 @@ const answer = {
       "priority:urgent",
       "cycle:Sprint 4",
     ]),
-    issue(3, "Todo", "Write the onboarding guide", ["priority:low"]),
+    issue(3, "Todo", "Write the onboarding guide", ["priority:low", "blocked-by:WEB-4"]),
     issue(4, "In Progress", "Move billing to the new API", [
       "feature",
       "priority:high",
@@ -70,7 +71,7 @@ const answer = {
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
   useNavigate: (() => state.navigate) as never,
-  useSearch: (() => ({})) as never,
+  useSearch: (() => state.search) as never,
 }));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
@@ -193,5 +194,52 @@ describe("BoardPage", () => {
     expect(sent.input.threadId).toBe("thread-7");
     expect(sent.input.message.text).toMatch(/^Approved: ship WEB-7\./);
     expect(sent.input.message.text).toContain("Shipping stopped last time");
+  });
+
+  it("shows what an issue waits on, and keeps it from an agent until that is done", async () => {
+    state.command.mockReset();
+    state.search = {};
+    await page.viewport(1440, 900);
+    await using screen = await render(<BoardPage />);
+    await expect.element(screen.getByText("Blocked by WEB-4")).toBeVisible();
+    await userEvent.click(screen.getByText("Write the onboarding guide"));
+    await expect
+      .element(page.getByText("Blocked by WEB-4. Hand it to an agent once those are done."))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Hand to agent" })).toBeDisabled();
+  });
+
+  it("moves through cards and columns from the keyboard", async () => {
+    state.command.mockReset();
+    state.command.mockResolvedValue({ _tag: "Success", value: {} });
+    state.navigate.mockReset();
+    state.search = {};
+    await using screen = await render(<BoardPage />);
+    await expect.element(screen.getByText("Dark mode for the settings page")).toBeVisible();
+    // The first card, then the next: WEB-2, which 3 moves to In Progress.
+    await userEvent.keyboard("jj3");
+    await vi.waitFor(() =>
+      expect(state.command.mock.calls.map(([call]) => call.input)).toContainEqual(
+        expect.objectContaining({ key: "WEB-2", state: "In Progress" }),
+      ),
+    );
+    await userEvent.keyboard("v");
+    expect(state.navigate).toHaveBeenLastCalledWith({
+      search: expect.objectContaining({ boardView: "list" }),
+    });
+    await userEvent.keyboard("?");
+    await expect.element(page.getByRole("dialog", { name: "Board shortcuts" })).toBeVisible();
+  });
+
+  it("lays the board out as rows, a section per column", async () => {
+    state.search = { boardView: "list" };
+    await using screen = await render(<BoardPage />);
+    const todo = screen.getByRole("list", { name: "Todo issues" });
+    await expect.element(todo.getByText("Write the onboarding guide")).toBeVisible();
+    await expect.element(todo.getByText("Blocked by WEB-4")).toBeVisible();
+    await expect
+      .element(screen.getByRole("list", { name: "In Progress issues" }).getByText("WEB-4"))
+      .toBeVisible();
+    state.search = {};
   });
 });

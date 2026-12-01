@@ -24,6 +24,7 @@ import {
   boardReviewState,
   boardShipState,
   boardShipPrompt,
+  withBoardBlockers,
   withBoardField,
   type BoardPriority,
   type EnvironmentId,
@@ -35,13 +36,13 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ShieldCheckIcon,
   ArrowDownUpIcon,
+  BanIcon,
+  KeyboardIcon,
+  ListIcon,
   BotIcon,
   CheckIcon,
   TriangleAlertIcon,
   WrenchIcon,
-  CircleDashedIcon,
-  CircleDotDashedIcon,
-  CircleIcon,
   DownloadIcon,
   LayersIcon,
   LoaderCircleIcon,
@@ -51,15 +52,11 @@ import {
   Settings2Icon,
   Undo2Icon,
   SquareKanbanIcon,
-  type LucideIcon,
 } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
-import {
-  issueStatePresentation,
-  issueTrackerPresentation,
-} from "~/components/issue/issuePresentation";
+import { issueTrackerPresentation } from "~/components/issue/issuePresentation";
 import { readableFailure } from "~/components/pullRequest/pullRequestDetail.logic";
 import { PullRequestListGhost } from "~/components/pullRequest/PullRequestGhosts";
 import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
@@ -86,6 +83,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { isElectron } from "~/env";
@@ -101,6 +99,8 @@ import { issueEnvironment, refreshIssueLists, useIssueList } from "~/state/issue
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { BoardCard, BoardCardPreview } from "./BoardCard";
+import { BoardColumnIcon, BoardList } from "./BoardList";
+import { BoardShortcutsDialog } from "./BoardShortcutsDialog";
 import { boardViewToRemember, rememberBoardView } from "./boardMemory";
 import {
   BOARD_HAND_OFF_STORAGE_KEY,
@@ -143,7 +143,11 @@ import {
   boardCopyFields,
   canBoardReview,
   boardActivitySignature,
+  boardBlockerCandidates,
+  boardKeyboardOrder,
   boardLinkedThreads,
+  boardOpenBlockers,
+  boardStepFocus,
   boardVisibleColumns,
   boardLinkKey,
   boardMoveTarget,
@@ -160,14 +164,6 @@ const BOARD_REREAD_DELAYS_MS = [800, 4000] as const;
 const DONE_COLUMN = BOARD_WORKFLOW.find((state) => state.name === "Done")!;
 const TODO_COLUMN = BOARD_WORKFLOW.find((state) => state.name === "Todo")!;
 const ALL_CYCLES = "";
-
-/** The open columns each get a mark of their own; closed ones keep the issue pages' marks. */
-const OPEN_COLUMN_ICONS: Partial<Record<string, LucideIcon>> = {
-  Backlog: CircleDashedIcon,
-  Todo: CircleIcon,
-  "In Progress": LoaderCircleIcon,
-  "In Review": CircleDotDashedIcon,
-};
 
 const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
   `${environmentId}\u0000${projectId}`;
@@ -269,6 +265,9 @@ export function BoardPage() {
   const panelOpen = useBoardPanelOpen();
   const [importing, setImporting] = useState(false);
   const [rejecting, setRejecting] = useState<EnvironmentIssueEntry | null>(null);
+  const [showingShortcuts, setShowingShortcuts] = useState(false);
+  // The card the keyboard is on, by card id; it is dropped when the card leaves the view.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const [handingOff, setHandingOff] = useState<ReadonlySet<string>>(new Set());
   const [handOff] = useLocalStorage(
     BOARD_HAND_OFF_STORAGE_KEY,
@@ -300,26 +299,6 @@ export function BoardPage() {
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [agentActivity, liveEnvironmentsKey]);
 
-  // Linear's key for a new issue; off while a dialog is up, where a letter is just a letter.
-  const canCompose = scopes.length > 0 && composing === null && !importing && rejecting === null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener for the board's own keys, which belong to no focused element
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      // A menu, dialog or field takes the key first.
-      if (event.defaultPrevented) return;
-      const target = event.target;
-      const typing =
-        target instanceof HTMLElement &&
-        (target.isContentEditable || target.closest("input, textarea, select") !== null);
-      if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key.toLowerCase() === "c" && canCompose) {
-        event.preventDefault();
-        setComposing(BOARD_DEFAULT_STATE);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [canCompose]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const entryById = new Map(entries.map((entry) => [boardCardId(entry), entry]));
@@ -334,6 +313,12 @@ export function BoardPage() {
     activeMoves,
     search.boardSort ?? "number",
   );
+
+  const view = search.boardView ?? "board";
+  const shownColumns = boardVisibleColumns(columns, dragging !== null);
+  const keyOrder = boardKeyboardOrder(view === "list" ? columns : shownColumns);
+  const focused = focusedId !== null && keyOrder.includes(focusedId) ? focusedId : null;
+  const blockersOf = (entry: EnvironmentIssueEntry) => boardOpenBlockers(entry, entries);
 
   const updateSearch = (patch: Partial<BoardSearch>) => {
     const merged = { ...search, ...patch };
@@ -420,6 +405,25 @@ export function BoardPage() {
           entry.labels.map((label) => label.name),
           field,
           value,
+        ),
+      },
+    });
+    if (result._tag === "Failure") {
+      report(m(msg("The issue could not be updated")), squashAtomCommandFailure(result));
+      return;
+    }
+    refreshIssueLists(entry.environmentId);
+  };
+
+  /** Replaces the issues this one waits on. */
+  const setBlockers = async (entry: EnvironmentIssueEntry, keys: ReadonlyArray<string>) => {
+    const result = await update({
+      environmentId: entry.environmentId,
+      input: {
+        ...reference(entry),
+        labels: withBoardBlockers(
+          entry.labels.map((label) => label.name),
+          keys,
         ),
       },
     });
@@ -541,6 +545,18 @@ export function BoardPage() {
 
   /** Starts an agent on the issue and stays on the board; the card moves as the agent works. */
   const startThread = async (picked: EnvironmentIssueEntry, fromPanel = false) => {
+    // Work that waits on another issue would build on something that is not there yet.
+    const waitingOn = blockersOf(picked);
+    if (waitingOn.length > 0) {
+      toastManager.add({
+        type: "info",
+        title: gt("{key} is blocked", { key: picked.displayKey }),
+        description: gt("It waits on {keys}. Finish those first, or take them off its blockers.", {
+          keys: waitingOn.join(", "),
+        }),
+      });
+      return;
+    }
     if (!handOff.autoSend) return openDraft(picked);
     let entry = picked;
     const plan = launchPlan(picked);
@@ -812,6 +828,57 @@ export function BoardPage() {
     if (column !== undefined) void move(entry, column);
   };
 
+  // Linear's keys; off while a dialog is up, where a letter is just a letter.
+  const dialogOpen = composing !== null || importing || rejecting !== null || showingShortcuts;
+  const onBoardKey = useEffectEvent((event: KeyboardEvent) => {
+    // A menu, dialog or field takes the key first.
+    if (event.defaultPrevented || dialogOpen) return;
+    const target = event.target;
+    const typing =
+      target instanceof HTMLElement &&
+      (target.isContentEditable || target.closest("input, textarea, select") !== null);
+    if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+    const entry = focused === null ? undefined : entryById.get(focused);
+    const key = event.key;
+    const act = (action: () => void) => {
+      event.preventDefault();
+      action();
+    };
+    if (key === "?") return act(() => setShowingShortcuts(true));
+    if (key === "/") {
+      return act(() =>
+        document.querySelector<HTMLInputElement>("[data-board-search] input")?.focus(),
+      );
+    }
+    switch (key.toLowerCase()) {
+      case "c":
+        if (scopes.length > 0) act(() => setComposing(BOARD_DEFAULT_STATE));
+        return;
+      case "j":
+        return act(() => setFocusedId(boardStepFocus(keyOrder, focused, 1)));
+      case "k":
+        return act(() => setFocusedId(boardStepFocus(keyOrder, focused, -1)));
+      case "v":
+        return act(() => updateSearch({ boardView: view === "list" ? undefined : "list" }));
+      case "escape":
+        if (focused !== null) act(() => setFocusedId(null));
+        return;
+      case "enter":
+        if (entry !== undefined) act(() => openBoardIssue(entry));
+        return;
+      case "a":
+        if (entry !== undefined) act(() => void startThread(entry));
+        return;
+    }
+    const column = /^[1-9]$/.test(key) ? BOARD_WORKFLOW[Number(key) - 1] : undefined;
+    if (column !== undefined && entry !== undefined) act(() => void move(entry, column));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a window key listener for the board's own keys, which belong to no focused element
+  useEffect(() => {
+    window.addEventListener("keydown", onBoardKey);
+    return () => window.removeEventListener("keydown", onBoardKey);
+  }, []);
+
   const noneAnswered = open.answers.length === 0;
   const hasBoard = open.answers.some(([, answer]) =>
     answer.trackers.some((tracker) => tracker.tracker === BOARD_TRACKER_KIND),
@@ -821,6 +888,33 @@ export function BoardPage() {
     chosenProject === null
       ? ALL_PROJECTS
       : projectKey(chosenProject.environmentId, chosenProject.projectId);
+
+  /** What a card or list row needs, the same in either layout. */
+  const cardProps = (entry: EnvironmentIssueEntry) => ({
+    entry,
+    showProject: chosenProject === null && scopes.length > 1,
+    linkedThreads: linkedTo(entry),
+    blockers: blockersOf(entry),
+    blockerOptions: isBoardEntry(entry) ? boardBlockerCandidates(entry, entries) : [],
+    focused: focused === boardCardId(entry),
+    cycles,
+    onOpenThread: openThread,
+    onMove: (target: EnvironmentIssueEntry, state: IssueState) => void move(target, state),
+    onOpen: (target: EnvironmentIssueEntry) => {
+      setFocusedId(boardCardId(target));
+      openBoardIssue(target);
+    },
+    onPriority: (target: EnvironmentIssueEntry, priority: BoardPriority | null) =>
+      void setField(target, "priority", priority),
+    onCycle: (target: EnvironmentIssueEntry, cycle: string | null) =>
+      void setField(target, "cycle", cycle),
+    onBlockers: (target: EnvironmentIssueEntry, keys: ReadonlyArray<string>) =>
+      void setBlockers(target, keys),
+    onStartThread: (target: EnvironmentIssueEntry) => void startThread(target),
+    onReview: (target: EnvironmentIssueEntry) => void startReview(target),
+    onApprove: (target: EnvironmentIssueEntry) => void approve(target),
+    onRequestChanges: setRejecting,
+  });
 
   const body = !issuesSupported ? (
     <PullRequestsUnavailableState
@@ -845,6 +939,8 @@ export function BoardPage() {
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
+  ) : view === "list" ? (
+    <BoardList columns={columns} rowProps={cardProps} />
   ) : (
     <DndContext
       sensors={sensors}
@@ -853,7 +949,7 @@ export function BoardPage() {
       onDragEnd={onDragEnd}
     >
       <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto px-5 pb-5 [scrollbar-width:none] sm:px-6">
-        {boardVisibleColumns(columns, dragging !== null).map((column) => (
+        {shownColumns.map((column) => (
           <BoardColumnView
             key={column.state.name}
             state={column.state}
@@ -861,24 +957,7 @@ export function BoardPage() {
             onAdd={scopes.length > 0 ? () => setComposing(column.state.name) : null}
           >
             {column.cards.map((entry) => (
-              <BoardCardSlot
-                key={boardCardId(entry)}
-                entry={entry}
-                showProject={chosenProject === null && scopes.length > 1}
-                linkedThreads={linkedTo(entry)}
-                onOpenThread={openThread}
-                onMove={(target, state) => void move(target, state)}
-                cycles={cycles}
-                onOpen={openBoardIssue}
-                onPriority={(target, priority: BoardPriority | null) =>
-                  void setField(target, "priority", priority)
-                }
-                onCycle={(target, cycle) => void setField(target, "cycle", cycle)}
-                onStartThread={(target) => void startThread(target)}
-                onReview={(target) => void startReview(target)}
-                onApprove={(target) => void approve(target)}
-                onRequestChanges={setRejecting}
-              />
+              <BoardCardSlot key={boardCardId(entry)} {...cardProps(entry)} />
             ))}
           </BoardColumnView>
         ))}
@@ -925,7 +1004,7 @@ export function BoardPage() {
                 }}
               />
             ) : null}
-            <div className="min-w-48 flex-1 sm:max-w-sm">
+            <div data-board-search className="min-w-48 flex-1 sm:max-w-sm">
               <PullRequestSearchInput
                 value={search.q ?? ""}
                 label={gt("Search the board")}
@@ -996,7 +1075,39 @@ export function BoardPage() {
                 </MenuRadioGroup>
               </MenuPopup>
             </Menu>
+            <ToggleGroup
+              aria-label={gt("Board layout")}
+              value={[view]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "board" || value === "list") {
+                  updateSearch({ boardView: value === "list" ? "list" : undefined });
+                }
+              }}
+            >
+              <Toggle value="board" aria-label={gt("Board layout: columns")}>
+                <SquareKanbanIcon aria-hidden />
+                <T context="layout, issues as kanban columns">Board</T>
+              </Toggle>
+              <Toggle value="list" aria-label={gt("Board layout: list")}>
+                <ListIcon aria-hidden />
+                <T context="layout, issues as rows">List</T>
+              </Toggle>
+            </ToggleGroup>
             <div className="min-w-0 flex-1" />
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon"
+                  variant="outline"
+                  aria-label={gt("Keyboard shortcuts")}
+                  onClick={() => setShowingShortcuts(true)}
+                >
+                  <KeyboardIcon />
+                </Button>
+              }
+              label={gt("Keyboard shortcuts (?)")}
+            />
             <Menu>
               <MenuTrigger aria-label={gt("Board sources")} render={<Button variant="outline" />}>
                 <LayersIcon aria-hidden />
@@ -1145,11 +1256,19 @@ export function BoardPage() {
                   </Button>
                 </>
               ) : null}
+              {canBoardReview(issue) || blockersOf(issue).length === 0 ? null : (
+                <p className="flex w-full items-center gap-1.5 pb-1 text-xs text-warning-foreground">
+                  <BanIcon aria-hidden className="size-3.5 shrink-0" />
+                  {gt("Blocked by {keys}. Hand it to an agent once those are done.", {
+                    keys: blockersOf(issue).join(", "),
+                  })}
+                </p>
+              )}
               {canBoardReview(issue) ? null : (
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={handingOff.has(boardCardId(issue))}
+                  disabled={handingOff.has(boardCardId(issue)) || blockersOf(issue).length > 0}
                   onClick={() => {
                     // A draft opens the thread instead, which leaves the board anyway.
                     if (closesPanel && handOff.autoSend) closeBoardIssue(issue);
@@ -1185,6 +1304,10 @@ export function BoardPage() {
           onClose={() => setRejecting(null)}
         />
       )}
+
+      {showingShortcuts ? (
+        <BoardShortcutsDialog onClose={() => setShowingShortcuts(false)} />
+      ) : null}
 
       {importing ? (
         <BoardImportDialog
@@ -1223,8 +1346,6 @@ function BoardColumnView({
 }) {
   const gt = useGT();
   const { setNodeRef, isOver } = useDroppable({ id: state.name });
-  const presentation = issueStatePresentation(state);
-  const StateIcon = OPEN_COLUMN_ICONS[state.name] ?? presentation.Icon;
   return (
     <section
       ref={setNodeRef}
@@ -1235,15 +1356,7 @@ function BoardColumnView({
       )}
     >
       <h2 className="flex items-center gap-1.5 px-3 pt-2.5 pb-1.5 text-xs font-medium text-muted-foreground">
-        <StateIcon
-          aria-hidden
-          className={cn(
-            "size-3.5",
-            state.name === "Backlog" || state.name === "Todo"
-              ? "text-muted-foreground"
-              : presentation.toneClassName,
-          )}
-        />
+        <BoardColumnIcon state={state} />
         <span className="truncate text-foreground">{state.name}</span>
         <span className="tabular-nums">{count}</span>
         <span className="min-w-0 flex-1" />

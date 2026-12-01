@@ -17,6 +17,33 @@ Click **Board** at the bottom of the sidebar. With several projects, pick one fr
 
 The board keeps the 50 most recently closed issues in view; older ones are still on the **Issues** page.
 
+## Blockers
+
+Choose **Blocked by** from a card's menu to pick the issues this one waits on. While any of them is not done, the card shows **Blocked by WEB-3** and can't be handed to an agent. Clear a blocker from the same menu. A blocker that is no longer on the board doesn't hold anything up.
+
+## List view
+
+Switch between **Board** and **List** in the toolbar, or press `V`. The list shows one row per issue, in a section per column, with the same badges and actions as the cards. The board remembers which one you used last.
+
+## Keyboard shortcuts
+
+These work anywhere on the board, except while you type in a field. Press `?` to see them on the board.
+
+| Key       | Does                                                               |
+| --------- | ------------------------------------------------------------------ |
+| `C`       | New issue                                                          |
+| `J` / `K` | Select the next or previous issue                                  |
+| `Enter`   | Open the selected issue                                            |
+| `1`–`6`   | Move it to Backlog, Todo, In Progress, In Review, Done or Canceled |
+| `A`       | Hand it to an agent                                                |
+| `/`       | Search the board, by title or key                                  |
+| `V`       | Switch between board and list                                      |
+| `Esc`     | Clear the selection                                                |
+
+## Activity
+
+An issue's **Activity** shows its whole history: every move, comment and review verdict, when shipping started or stopped, when an AI review passed, blockers added or removed, and each chat that worked on or reviewed it.
+
 ## Issues from GitHub and other trackers
 
 A project's GitHub, GitLab or Linear issues appear on the board beside its own, marked with their tracker's icon. Turn them off under **Sources**.

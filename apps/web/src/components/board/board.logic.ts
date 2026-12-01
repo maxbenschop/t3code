@@ -6,6 +6,7 @@ import {
   BOARD_PRIORITIES,
   BOARD_TRACKER_KIND,
   BOARD_WORKFLOW,
+  boardBlockersOf,
   boardCycleOf,
   boardImportLabel,
   boardPriorityOf,
@@ -341,6 +342,64 @@ export function boardLinkKey(environmentId: EnvironmentId, issue: ThreadIssueKey
   return `${environmentId}\u0000${threadIssueKeyOf(issue)}`;
 }
 
+/**
+ * The blockers of an issue that are not done yet, by key. A blocker the board no longer lists,
+ * such as one closed long ago, holds nothing up.
+ */
+export function boardOpenBlockers(
+  entry: EnvironmentIssueEntry,
+  entries: ReadonlyArray<EnvironmentIssueEntry>,
+): ReadonlyArray<string> {
+  const blockers = boardBlockersOf(entry.labels);
+  if (blockers.length === 0) return [];
+  return blockers.filter((key) => {
+    const blocker = entries.find(
+      (candidate) =>
+        isBoardEntry(candidate) &&
+        candidate.environmentId === entry.environmentId &&
+        candidate.projectId === entry.projectId &&
+        candidate.displayKey.toUpperCase() === key,
+    );
+    return blocker !== undefined && blocker.state.name !== "Done";
+  });
+}
+
+/** The issues of the same board that an issue could wait on, lowest number first. */
+export function boardBlockerCandidates(
+  entry: EnvironmentIssueEntry,
+  entries: ReadonlyArray<EnvironmentIssueEntry>,
+): ReadonlyArray<EnvironmentIssueEntry> {
+  return entries
+    .filter(
+      (candidate) =>
+        isBoardEntry(candidate) &&
+        candidate.environmentId === entry.environmentId &&
+        candidate.projectId === entry.projectId &&
+        candidate.displayKey !== entry.displayKey &&
+        candidate.state.category === "open",
+    )
+    .toSorted(byNumber);
+}
+
+/** The cards in the order the keyboard walks them: column by column, top to bottom. */
+export function boardKeyboardOrder(columns: ReadonlyArray<BoardColumn>): ReadonlyArray<string> {
+  return columns.flatMap((column) => column.cards.map(boardCardId));
+}
+
+/** The card `step` places from `current` in `order`, staying at the ends; the first without one. */
+export function boardStepFocus(
+  order: ReadonlyArray<string>,
+  current: string | null,
+  step: 1 | -1,
+): string | null {
+  if (order.length === 0) return null;
+  const at = current === null ? -1 : order.indexOf(current);
+  if (at === -1) return step === 1 ? order[0]! : order.at(-1)!;
+  return order[Math.min(order.length - 1, Math.max(0, at + step))]!;
+}
+
+export type BoardView = "board" | "list";
+
 export interface BoardSearch {
   readonly boardEnvironmentId?: EnvironmentId | undefined;
   readonly boardProjectId?: ProjectId | undefined;
@@ -350,6 +409,8 @@ export interface BoardSearch {
   readonly boardOnly?: true | undefined;
   /** Absent is the default order, lowest number first. */
   readonly boardSort?: Exclude<BoardSort, "number"> | undefined;
+  /** Absent is the kanban. */
+  readonly boardView?: "list" | undefined;
 }
 
 const text = (value: unknown): string | undefined => {
@@ -368,4 +429,5 @@ export const boardSearchFromUrl = (raw: Record<string, unknown>): BoardSearch =>
   boardOnly: raw.boardOnly === true || raw.boardOnly === "true" ? true : undefined,
   boardSort:
     raw.boardSort === "priority" || raw.boardSort === "updated" ? raw.boardSort : undefined,
+  boardView: raw.boardView === "list" ? "list" : undefined,
 });
