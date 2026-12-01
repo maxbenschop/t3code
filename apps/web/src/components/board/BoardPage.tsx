@@ -30,6 +30,7 @@ import {
   type EnvironmentId,
   type IssueListInput,
   type IssueState,
+  type ModelSelection,
   type ProjectId,
 } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -110,6 +111,8 @@ import {
   boardHandOffPrompt,
   boardAgentName,
   boardHandOffTitle,
+  boardModelChoices,
+  type BoardModelChoice,
 } from "./boardHandOff.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { newMessageId, newThreadId } from "~/lib/utils";
@@ -160,6 +163,7 @@ const OPEN_LIMIT = 200;
 /** Finished work piles up for ever; the board keeps the most recently closed. */
 const CLOSED_LIMIT = 50;
 const ALL_PROJECTS = "";
+const NO_MODELS: ReadonlyArray<BoardModelChoice> = [];
 const BOARD_REREAD_DELAYS_MS = [800, 4000] as const;
 const DONE_COLUMN = BOARD_WORKFLOW.find((state) => state.name === "Done")!;
 const TODO_COLUMN = BOARD_WORKFLOW.find((state) => state.name === "Todo")!;
@@ -440,6 +444,13 @@ export function BoardPage() {
     });
 
   /** What a background thread in the issue's project runs on, or null when nothing can run it. */
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const modelChoices = new Map(
+    [...serverConfigs].map(([environmentId, config]) => [
+      environmentId,
+      boardModelChoices(config.providers),
+    ]),
+  );
   const launchPlan = (entry: EnvironmentIssueEntry) => {
     const project = projects.find(
       (candidate) =>
@@ -544,7 +555,12 @@ export function BoardPage() {
   };
 
   /** Starts an agent on the issue and stays on the board; the card moves as the agent works. */
-  const startThread = async (picked: EnvironmentIssueEntry, fromPanel = false) => {
+  const startThread = async (
+    picked: EnvironmentIssueEntry,
+    fromPanel = false,
+    /** A model picked for this issue alone, over the board's usual one. */
+    model?: ModelSelection,
+  ) => {
     // Work that waits on another issue would build on something that is not there yet.
     const waitingOn = blockersOf(picked);
     if (waitingOn.length > 0) {
@@ -557,9 +573,12 @@ export function BoardPage() {
       });
       return;
     }
-    if (!handOff.autoSend) return openDraft(picked);
+    // A model picked for one issue only means something when the board starts the agent itself.
+    if (!handOff.autoSend && model === undefined) return openDraft(picked);
     let entry = picked;
-    const plan = launchPlan(picked);
+    const usual = launchPlan(picked);
+    const plan =
+      usual === null || model === undefined ? usual : { ...usual, modelSelection: model };
     // Nothing to run it on from here: the draft's own picker says what is missing.
     if (plan === null) return openDraft(picked);
     const cardId = boardCardId(picked);
@@ -688,6 +707,9 @@ export function BoardPage() {
         runtimeMode: worker.runtimeMode,
         interactionMode: worker.interactionMode,
         dispatchMode: "queue",
+        // A new session: the message says what it needs, and the old conversation is most of
+        // what a round would otherwise cost.
+        freshContext: true,
         createdAt: new Date().toISOString(),
       },
     });
@@ -911,6 +933,9 @@ export function BoardPage() {
     onBlockers: (target: EnvironmentIssueEntry, keys: ReadonlyArray<string>) =>
       void setBlockers(target, keys),
     onStartThread: (target: EnvironmentIssueEntry) => void startThread(target),
+    models: modelChoices.get(entry.environmentId) ?? NO_MODELS,
+    onStartThreadWith: (target: EnvironmentIssueEntry, model: BoardModelChoice) =>
+      void startThread(target, false, model.selection),
     onReview: (target: EnvironmentIssueEntry) => void startReview(target),
     onApprove: (target: EnvironmentIssueEntry) => void approve(target),
     onRequestChanges: setRejecting,

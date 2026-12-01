@@ -47,7 +47,7 @@ interface World {
   /** The thread a completed run belongs to is this one's title. */
   title: string;
   launched: Array<{ title: string; text: string }>;
-  sent: Array<{ threadId: string; text: string }>;
+  sent: Array<{ threadId: string; text: string; fresh: boolean }>;
   /** The thread's linked pull requests, as the server reports them. */
   pullRequests: ReadonlyArray<object>;
   /** Which run the next run events belong to. */
@@ -207,7 +207,11 @@ const layerFor = (world: World) =>
           }),
         sendToThread: (input) =>
           Effect.sync(() => {
-            world.sent.push({ threadId: input.threadId, text: input.text });
+            world.sent.push({
+              threadId: input.threadId,
+              text: input.text,
+              fresh: input.freshContext === true,
+            });
             return {} as never;
           }),
       }),
@@ -443,6 +447,9 @@ describe("BoardFlowReactor", () => {
         [WORKER_ID],
       );
       assert.include(auto.sent[0]?.text, "WEB-1");
+      // A fix round starts a new session: the long conversation before it is most of its cost.
+      assert.isTrue(auto.sent[0]?.fresh);
+      assert.include(auto.sent[0]?.text, "Work notes:");
       yield* play(manual, reviewOf(manual));
       assert.strictEqual(manual.states.get("WEB-1"), "Todo");
       assert.deepStrictEqual(manual.sent, []);

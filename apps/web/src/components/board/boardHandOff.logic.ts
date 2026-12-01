@@ -1,4 +1,5 @@
 import {
+  BOARD_WORK_NOTES_PREFIX,
   BOARD_AUTOPILOT_MODES,
   BOARD_TRACKER_KIND,
   ProviderDriverKind,
@@ -55,7 +56,7 @@ export function boardHandOffPrompt(issue: {
       ? ""
       : ` It is a copy of ${issue.copiedFrom}: name that one in commits and pull requests.`;
   // oxlint-disable-next-line t3code/no-untranslated-copy -- sent to an agent, and cites a tool by name
-  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (${how}) first, comments included: an earlier review may list what is left to fix.${origin}`;
+  return `Work on ${issue.displayKey}: ${issue.title}\n\nRead it with read_issue (${how}) first, comments included: an earlier review may list what is left to fix.${origin}\n\nWhen the work is done, post one comment on the issue (comment_on_issue) that starts "${BOARD_WORK_NOTES_PREFIX.trim()}": what you changed and in which files, how to run the tests for it, and anything a reviewer or a later fix must know. Keep it short. Later rounds start from that comment instead of this conversation.`;
 }
 
 export function boardHandOffTitle(issue: { displayKey: string; title: string }): string {
@@ -87,4 +88,31 @@ export function boardHandOffModelSelection(input: {
 /** The name an agent goes by as an issue's assignee: its model, which is what tells agents apart. */
 export function boardAgentName(model: string): string {
   return model.trim().slice(0, 60) || "agent";
+}
+
+/** A model one issue can be handed to, instead of the board's usual one. */
+export interface BoardModelChoice {
+  readonly key: string;
+  readonly selection: ModelSelection;
+  readonly label: string;
+  /** The provider it runs on, which groups the choices. */
+  readonly provider: string;
+}
+
+/** Every model a usable provider offers, in the providers' own order, without retired ones. */
+export function boardModelChoices(
+  providers: ReadonlyArray<ServerProvider>,
+): ReadonlyArray<BoardModelChoice> {
+  return deriveProviderInstanceEntries(providers)
+    .filter((entry) => entry.enabled && entry.isAvailable)
+    .flatMap((entry) =>
+      entry.models
+        .filter((model) => model.isLegacy !== true)
+        .map((model) => ({
+          key: `${entry.instanceId}\u0000${model.slug}`,
+          selection: { instanceId: entry.instanceId, model: model.slug },
+          label: model.name,
+          provider: entry.displayName,
+        })),
+    );
 }

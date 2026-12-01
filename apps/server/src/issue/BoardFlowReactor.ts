@@ -361,6 +361,8 @@ const make = Effect.gen(function* () {
         text: boardShipPrompt(key),
         attachments: [],
         mode: "queue",
+        // Shipping needs the checkout, not the conversation that filled it.
+        freshContext: true,
         createdBy: "system",
         creationSource: "server",
       });
@@ -384,6 +386,9 @@ const make = Effect.gen(function* () {
       text: boardFixPrompt(key),
       attachments: [],
       mode: "queue",
+      // Each call re-reads the whole conversation, and a long one is most of what a round
+      // costs. The findings and the work notes on the issue say what this round needs.
+      freshContext: true,
       createdBy: "system",
       creationSource: "server",
     });

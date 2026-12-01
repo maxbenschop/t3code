@@ -11,6 +11,7 @@ import {
   BOARD_HAND_OFF_OPUS_MODEL,
   boardHandOffModelSelection,
   boardHandOffPrompt,
+  boardModelChoices,
   boardHandOffTitle,
 } from "./boardHandOff.logic";
 
@@ -136,5 +137,24 @@ describe("boardLabelsToStore", () => {
       "bug",
       "imported:acme/web#4",
     ]);
+  });
+});
+
+describe("boardModelChoices", () => {
+  it("offers the models of usable providers only, each under its provider", () => {
+    const withModels = (instanceId: string, usable: boolean, slugs: ReadonlyArray<string>) =>
+      ({
+        ...provider(instanceId, instanceId, usable),
+        models: slugs.map((slug) => ({ slug, name: slug.toUpperCase(), isCustom: false })),
+      }) as unknown as ServerProvider;
+    const choices = boardModelChoices([
+      withModels("claudeAgent", true, ["opus", "fable"]),
+      withModels("codex", false, ["gpt"]),
+    ]);
+    expect(choices.map((choice) => choice.selection)).toEqual([
+      { instanceId: "claudeAgent", model: "opus" },
+      { instanceId: "claudeAgent", model: "fable" },
+    ]);
+    expect(choices[1]?.label).toBe("FABLE");
   });
 });

@@ -289,9 +289,16 @@ const THREAD_TITLE_LIMIT = 120;
  * What an independent reviewer is told, with `{key}` for the issue's key. It asks for proof
  * over opinion, since a reviewer told to review pads its findings unless nothing is an answer.
  */
+/**
+ * How an agent's account of its own work on an issue begins: what changed, where, and how to
+ * test it. A later round starts from this rather than from the whole conversation before it.
+ */
+export const BOARD_WORK_NOTES_PREFIX = "Work notes: ";
+
 const BOARD_REVIEW_INSTRUCTIONS = `You are reviewing work somebody else did. You did not write it, you have no stake in it, and you have not seen the conversation that produced it. Judge only what is in the repository. Do not change any code, and do not link this thread to the issue.
 
-1. Read the issue with read_issue (key {key}). What it asks for is the standard the work is judged by. If the repository has a REVIEW.md, read it too: it holds this project's own review rules, and they bind as much as these.
+1. Read the issue with read_issue (key {key}), comments included. What it asks for is the standard the work is judged by. A comment that starts "${BOARD_WORK_NOTES_PREFIX.trim()}" is the author's own account of what changed and how to test it: use it to find your way, and trust none of it unchecked. If the repository has a REVIEW.md, read it too: it holds this project's own review rules, and they bind as much as these.
+   If the comments already hold a review (a comment that starts "Verdict:"), this is a follow-up, not a first review. Check that each finding of the latest "Verdict: changes needed" review is really fixed by reading the code, then review what was changed to fix them. Leave alone what an earlier review already covered and nobody touched since, unless you see a blocker there. Then go to step 5.
 2. Find the change: a pull request linked to the issue if there is one, otherwise this repository's uncommitted and unpushed work (git status, git diff, and git log against the default branch).
 3. Review it, most important first:
    - Correctness: bugs, wrong logic, broken behaviour that worked before.
@@ -340,7 +347,11 @@ export function boardReviewVerdict(body: string): "approve" | "changes" | null {
 
 /** What the agent that did the work is told when a review sends it back. */
 export function boardFixPrompt(key: string): string {
-  return `An independent review of ${key} asked for changes. Read the issue again with read_issue (key ${key}): the latest comment that starts with "Verdict: changes needed" lists what to fix. Fix every blocker and should-fix finding, and say which minor ones you left and why. If you disagree with a finding, explain why in a comment on the issue instead of ignoring it.`;
+  return `An independent review of ${key} asked for changes. You start this round with no memory of the earlier work, which keeps it cheap: everything you need is on the issue and in this checkout.
+1. Read the issue with read_issue (key ${key}), comments included. The latest comment that starts "Verdict: changes needed" lists what to fix. Comments that start "${BOARD_WORK_NOTES_PREFIX.trim()}" say what was built so far and how to test it.
+2. The work so far is in this checkout: see it with git status, git diff and git log against the default branch. Read only what the findings touch.
+3. Fix every blocker and should-fix finding, and run the tests that cover them.
+4. Finish with one comment on the issue (comment_on_issue) that starts "${BOARD_WORK_NOTES_PREFIX.trim()}": for each finding, what you changed and in which files, and which minor ones you left and why. If you disagree with a finding, say why there instead of ignoring it.`;
 }
 
 /**
@@ -361,7 +372,7 @@ export function boardShipPrompt(key: string, options: { readonly retry?: boolean
 - A missing sign-in, permission or branch protection: do not work around it. Say exactly what a person has to do.
 Then ship it:`
     : "";
-  return `${BOARD_SHIP_MESSAGE_PREFIX}${key}. It was reviewed and approved.${retry === "" ? " Finish it off, so the work reaches the repository and everyone else on it sees it:" : retry}
+  return `${BOARD_SHIP_MESSAGE_PREFIX}${key}. It was reviewed and approved. You start with no memory of the work: it is in this checkout (git status, git log against the default branch), and you only have to ship it, not read it again.${retry === "" ? " Finish it off, so the work reaches the repository and everyone else on it sees it:" : retry}
 1. Commit anything uncommitted, with a message that names ${key}.
 2. If the work is on a branch of its own, push it, open a pull request if there is none, and merge it once its checks pass.
 3. If the work is on the default branch, pull with rebase, then push it. It is not shipped until it is pushed.

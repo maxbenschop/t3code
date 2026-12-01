@@ -70,6 +70,7 @@ import {
   isBoardEntry,
   type BoardLinkedThreads,
 } from "./board.logic";
+import type { BoardModelChoice } from "./boardHandOff.logic";
 
 export const BOARD_PRIORITY_PRESENTATION = {
   urgent: { label: msg("Urgent", { $context: "issue priority" }), Icon: CircleAlertIcon },
@@ -281,6 +282,9 @@ export interface BoardCardActionProps {
   onCycle: (entry: EnvironmentIssueEntry, cycle: string | null) => void;
   onBlockers: (entry: EnvironmentIssueEntry, keys: ReadonlyArray<string>) => void;
   onStartThread: (entry: EnvironmentIssueEntry) => void;
+  /** The models this issue could be handed to instead of the board's usual one. */
+  models: ReadonlyArray<BoardModelChoice>;
+  onStartThreadWith: (entry: EnvironmentIssueEntry, model: BoardModelChoice) => void;
   onReview: (entry: EnvironmentIssueEntry) => void;
   onApprove: (entry: EnvironmentIssueEntry) => void;
   onRequestChanges: (entry: EnvironmentIssueEntry) => void;
@@ -299,6 +303,8 @@ export function BoardCardActions({
   onCycle,
   onBlockers,
   onStartThread,
+  models,
+  onStartThreadWith,
   onReview,
   onApprove,
   onRequestChanges,
@@ -380,6 +386,30 @@ export function BoardCardActions({
             <BotIcon />
             <T>Hand to agent</T>
           </MenuItem>
+          {models.length === 0 ? null : (
+            <MenuSub>
+              <MenuSubTrigger>
+                <BotIcon />
+                <T context="menu, hands an issue to an agent on a model picked here">
+                  Hand to a model…
+                </T>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                {[...new Set(models.map((model) => model.provider))].map((provider) => (
+                  <MenuGroup key={provider}>
+                    <MenuGroupLabel>{provider}</MenuGroupLabel>
+                    {models
+                      .filter((model) => model.provider === provider)
+                      .map((model) => (
+                        <MenuItem key={model.key} onClick={() => onStartThreadWith(entry, model)}>
+                          {model.label}
+                        </MenuItem>
+                      ))}
+                  </MenuGroup>
+                ))}
+              </MenuSubPopup>
+            </MenuSub>
+          )}
           {canBoardReview(entry) ? (
             <>
               <MenuItem onClick={() => onReview(entry)}>
