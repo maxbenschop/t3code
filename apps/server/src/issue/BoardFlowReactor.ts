@@ -1,7 +1,7 @@
 /**
  * Moves a board issue as its linked threads work: in progress while an agent runs, in review once
  * it hands over, done when its pull request merges or its approved work ships. Only board issues
- * move.
+ * move. Once an issue is done, the chats that worked on and reviewed it are settled.
  */
 import {
   BOARD_AUTOPILOT_MAX_ROUNDS,
@@ -18,6 +18,7 @@ import {
   boardReviewState,
   boardShipState,
   boardShipPrompt,
+  BOARD_TRACKER_HOST,
   BOARD_TRACKER_KIND,
   boardAutopilotOf,
   boardFixPrompt,
@@ -27,6 +28,7 @@ import {
   CommandId,
   isBoardReviewTitle,
   MessageId,
+  TrimmedNonEmptyString,
   type BoardStateName,
   type IssueDetail,
   type IssueRef,
@@ -467,6 +469,50 @@ const make = Effect.gen(function* () {
     return scope.tracker === BOARD_TRACKER_KIND ? { ...scope, key } : null;
   });
 
+  /**
+   * Settles the chats an issue used once it is done: every thread linked to it and every review
+   * of it. An agent still running, such as the one that just shipped it, settles when its turn ends.
+   */
+  const settleFinished = Effect.fn("BoardFlowReactor.settleFinished")(function* (finished: {
+    readonly scope: string;
+    readonly key: string;
+    readonly at: string;
+  }) {
+    const { threads } = yield* threadIssues.linkedThreads({
+      tracker: BOARD_TRACKER_KIND,
+      host: TrimmedNonEmptyString.make(BOARD_TRACKER_HOST),
+      scope: TrimmedNonEmptyString.make(finished.scope),
+      key: TrimmedNonEmptyString.make(finished.key),
+    });
+    const open = new Set(
+      threads
+        .filter((thread) => !thread.settled && thread.archivedAt === null)
+        .map((thread) => thread.id),
+    );
+    // Reviews are not linked to the issue they review; their title names it.
+    for (const projectId of new Set(threads.map((thread) => thread.projectId))) {
+      for (const thread of yield* projections.listActiveThreads(projectId)) {
+        if (!isBoardReviewTitle(thread.title)) continue;
+        if (boardKeysIn(thread.title.split(":", 1)[0] ?? "")[0] !== finished.key) continue;
+        if (thread.settledAt !== null || thread.settledOverride === "settled") continue;
+        open.add(thread.id);
+      }
+    }
+    for (const threadId of open) {
+      yield* threadManagement
+        .settleThread({
+          threadId,
+          commandId: CommandId.make(`board-settle:${finished.key}:${finished.at}:${threadId}`),
+          byOwnAgent: true,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("settling a done issue's chat failed", { cause }),
+          ),
+        );
+    }
+  });
+
   // Threads whose run is under way. A run reports itself running many times over; only the first
   // moves anything, so a card somebody drags back mid-run stays where they put it.
   const working = new Set<ThreadId>();
@@ -569,6 +615,17 @@ const make = Effect.gen(function* () {
     function* () {
       // One thread's reactions run in order: a run's start must land before its finish.
       const reactions = yield* KeyedLock.makeRunner<ThreadId>();
+      if (isBoardIssueTracker(boardTracker)) {
+        yield* forkParked(
+          Stream.runForEach(boardTracker.finished, (finished) =>
+            settleFinished(finished).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("settling a done issue's chats failed", { cause }),
+              ),
+            ),
+          ),
+        );
+      }
       yield* forkParked(
         Stream.runForEach(engine.streamDomainEvents, (event) =>
           event.type === "run.created" ||

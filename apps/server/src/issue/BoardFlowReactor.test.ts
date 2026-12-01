@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -51,10 +52,22 @@ interface World {
   pullRequests: ReadonlyArray<object>;
   /** Which run the next run events belong to. */
   runId: string;
-  activeThreads: ReadonlyArray<{ id: string; title: string }>;
+  activeThreads: ReadonlyArray<{
+    id: string;
+    title: string;
+    settledAt?: string | null;
+    settledOverride?: string | null;
+  }>;
   interrupted: Array<string>;
   /** When the issue was last reopened, if it was. */
   reopenedAt: string | null;
+  /** The threads linked to an issue, as the server lists them. */
+  linkedThreads: ReadonlyArray<{ id: string; settled: boolean; archivedAt: string | null }>;
+  /** Issues as the board reports them reaching Done. */
+  finished: ReadonlyArray<{ scope: string; key: string; at: string }>;
+  settled: Array<string>;
+  /** Runs after each settle, so a test can wait for the ones it expects. */
+  afterSettle: Effect.Effect<void>;
 }
 
 const makeWorld = (states: Record<string, string>, linked: ReadonlyArray<string> = []): World => ({
@@ -72,6 +85,10 @@ const makeWorld = (states: Record<string, string>, linked: ReadonlyArray<string>
   activeThreads: [],
   interrupted: [],
   reopenedAt: null,
+  linkedThreads: [{ id: WORKER_ID, settled: false, archivedAt: null }],
+  finished: [],
+  settled: [],
+  afterSettle: Effect.void,
 });
 
 const threadOf = (world: World): OrchestrationV2AppThread =>
@@ -145,7 +162,10 @@ const layerFor = (world: World) =>
             world.links = [...world.links, linkTo(input.ref.key)];
             return { alreadyLinked: false };
           }),
-        linkedThreads: () => Effect.succeed({ threads: [{ id: WORKER_ID }] } as never),
+        linkedThreads: () =>
+          Effect.succeed({
+            threads: world.linkedThreads.map((thread) => ({ ...thread, projectId: PROJECT_ID })),
+          } as never),
       }),
     ),
     Layer.provide(
@@ -155,6 +175,7 @@ const layerFor = (world: World) =>
             kind: BOARD_TRACKER_KIND,
             scopeFor: () => Effect.succeed(null),
             storedLabels: () => Effect.succeed(world.labels),
+            finished: Stream.fromIterable(world.finished),
           }) as never,
       } as never),
     ),
@@ -169,6 +190,11 @@ const layerFor = (world: World) =>
     ),
     Layer.provide(
       Layer.mock(ThreadManagementService.ThreadManagementService)({
+        settleThread: (input) =>
+          Effect.sync(() => void world.settled.push(input.threadId)).pipe(
+            Effect.andThen(Effect.suspend(() => world.afterSettle)),
+            Effect.as({ sequence: 1 }),
+          ),
         interruptThread: (input) =>
           Effect.sync(() => {
             world.interrupted.push(input.threadId);
@@ -638,6 +664,36 @@ describe("BoardFlowReactor", () => {
       assert.strictEqual(world.states.get("WEB-1"), "In Review");
       assert.include(world.labels, "ship:pending");
       assert.deepStrictEqual(world.sent, []);
+    });
+  });
+
+  it.effect("settles every chat a done issue used, reviews included, once each", () => {
+    const world = makeWorld({ "WEB-1": "Done" });
+    world.linkedThreads = [
+      { id: "worker", settled: false, archivedAt: null },
+      { id: "second-worker", settled: false, archivedAt: null },
+      { id: "already-settled", settled: true, archivedAt: null },
+      { id: "archived", settled: false, archivedAt: "2026-11-28T08:00:00.000Z" },
+    ];
+    world.activeThreads = [
+      { id: "review-web-1", title: "Review WEB-1: the header", settledAt: null },
+      { id: "review-web-10", title: "Review WEB-10: another", settledAt: null },
+      { id: "old-review", title: "Review WEB-1: the header", settledOverride: "settled" },
+      { id: "worker", title: "WEB-1: the header", settledAt: null },
+    ];
+    world.finished = [{ scope: "WEB", key: "WEB-1", at: "2026-11-28T10:00:00.000Z" }];
+    return Effect.gen(function* () {
+      const settledAll = yield* Deferred.make<void>();
+      world.afterSettle = Effect.suspend(() =>
+        world.settled.length === 3 ? Deferred.succeed(settledAll, undefined) : Effect.void,
+      ).pipe(Effect.asVoid);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* BoardFlowReactor.BoardFlowReactor).start();
+          yield* Deferred.await(settledAll);
+        }),
+      ).pipe(Effect.provide(layerFor(world)));
+      assert.deepStrictEqual(world.settled.toSorted(), ["review-web-1", "second-worker", "worker"]);
     });
   });
 });

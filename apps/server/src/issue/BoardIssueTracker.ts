@@ -41,6 +41,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 
 import * as BoardIssueStore from "./BoardIssueStore.ts";
 
@@ -91,6 +93,15 @@ export interface BoardIssueTrackerApi extends IssueTrackerApi {
     readonly scope: string;
     readonly key: string;
   }) => Effect.Effect<ReadonlyArray<string>>;
+  /**
+   * Each issue as it reaches Done, however it got there: a drag, an agent, or the board's own
+   * flow. `at` tells one finish from a later one after a reopen.
+   */
+  readonly finished: Stream.Stream<{
+    readonly scope: string;
+    readonly key: string;
+    readonly at: string;
+  }>;
   /** Null when the board database cannot be read, which leaves the project without a board. */
   readonly scopeFor: (project: {
     readonly id: string;
@@ -240,9 +251,12 @@ export const make = Effect.gen(function* () {
     return row.value;
   });
 
+  const finishes = yield* PubSub.unbounded<{ scope: string; key: string; at: string }>();
+
   const api: BoardIssueTrackerApi = {
     kind: BOARD_TRACKER_KIND,
     capabilities: CAPABILITIES,
+    finished: Stream.fromPubSub(finishes),
 
     storedLabels: (input) =>
       requireIssue("getIssue", input).pipe(
@@ -453,6 +467,10 @@ export const make = Effect.gen(function* () {
           at,
         })
         .pipe(Effect.mapError(storeFailed("setState")));
+      if (wanted.name === "Done") {
+        const key = displayKey(row.scope, row.number);
+        yield* PubSub.publish(finishes, { scope: row.scope, key, at });
+      }
     }),
 
     listCandidates: Effect.fn("BoardIssueTracker.listCandidates")(function* (input) {

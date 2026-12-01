@@ -47,6 +47,8 @@ With autopilot on, an AI reviewer checks finished work. When it passes and the b
 
 A card reaches **Done** only when its work ships: its pull request merges, or its agent pushes approved work. Settling a thread, by hand or automatically, does not move its card.
 
+When a card reaches **Done**, however it got there, the board settles every thread that worked on or reviewed it. An agent still running, such as the one that just shipped it, is settled when its turn ends.
+
 ## Shipping
 
 While approved work is being pushed and merged, its card shows **Shipping…**, including while the agent waits for checks to pass. It moves to **Done** once the pull request merges. Approving stops any AI review of the same work that is still running.
