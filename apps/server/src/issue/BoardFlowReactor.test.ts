@@ -179,6 +179,8 @@ const layerFor = (world: World) =>
             scopeFor: () => Effect.succeed(null),
             storedLabels: () => Effect.succeed(world.labels),
             finished: Stream.fromIterable(world.finished),
+            moved: Stream.empty,
+            projectOf: () => Effect.succeed(null),
             recordChat: (input: { key: string; threadId: string }) =>
               Effect.sync(() => void world.chats.push(`${input.key} ${input.threadId}`)),
           }) as never,

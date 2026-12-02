@@ -53,6 +53,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
 import { isBoardIssueTracker } from "./BoardIssueTracker.ts";
+import { mirrorMove } from "./BoardMirror.ts";
 import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
@@ -660,6 +661,16 @@ const make = Effect.gen(function* () {
             settleFinished(finished).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("settling a done issue's chats failed", { cause }),
+              ),
+            ),
+          ),
+        );
+        // People who follow a copied issue's own tracker see its card move there too.
+        yield* forkParked(
+          Stream.runForEach(boardTracker.moved, (move) =>
+            mirrorMove(issues, boardTracker, move).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("showing a board move on the original issue failed", { cause }),
               ),
             ),
           ),

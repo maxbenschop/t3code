@@ -95,6 +95,10 @@ export class BoardIssueStore extends Context.Service<
       readonly id: string;
       readonly title: string;
     }) => Effect.Effect<string, BoardIssueStoreError>;
+    /** The project a scope belongs to, or none for a scope no project minted. */
+    readonly projectOf: (
+      scope: string,
+    ) => Effect.Effect<Option.Option<string>, BoardIssueStoreError>;
     /** Every issue of a scope, newest first by the named date. */
     readonly list: (input: {
       readonly scope: string;
@@ -290,6 +294,13 @@ const make = Effect.gen(function* () {
       sql`SELECT scope AS "scope" FROM board_scopes WHERE project_id = ${projectId}`,
   });
 
+  const projectOfScope = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ projectId: Schema.String }),
+    execute: (scope) =>
+      sql`SELECT project_id AS "projectId" FROM board_scopes WHERE scope = ${scope}`,
+  });
+
   const takenScopes = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ scope: Schema.String }),
@@ -393,6 +404,12 @@ const make = Effect.gen(function* () {
 
   return BoardIssueStore.of({
     scopeFor,
+    projectOf: Effect.fn("BoardIssueStore.projectOf")((scope) =>
+      projectOfScope(scope.trim().toUpperCase()).pipe(
+        Effect.map(Option.map((row) => row.projectId)),
+        Effect.mapError(failed("projectOf")),
+      ),
+    ),
     list: Effect.fn("BoardIssueStore.list")((input) =>
       listRows(input).pipe(Effect.mapError(failed("list"))),
     ),

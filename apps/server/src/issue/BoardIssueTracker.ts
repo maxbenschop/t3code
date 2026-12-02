@@ -104,6 +104,14 @@ export interface BoardIssueTrackerApi extends IssueTrackerApi {
     readonly key: string;
     readonly at: string;
   }>;
+  /** Each issue as it changes column, however it got there, with the column it reached. */
+  readonly moved: Stream.Stream<{
+    readonly scope: string;
+    readonly key: string;
+    readonly state: string;
+  }>;
+  /** The project whose board a scope is, or null when none is known. */
+  readonly projectOf: (scope: string) => Effect.Effect<string | null>;
   /** Notes on the issue's activity that a chat worked on or reviewed it, once per chat. */
   readonly recordChat: (input: {
     readonly scope: string;
@@ -313,11 +321,18 @@ export const make = Effect.gen(function* () {
   });
 
   const finishes = yield* PubSub.unbounded<{ scope: string; key: string; at: string }>();
+  const moves = yield* PubSub.unbounded<{ scope: string; key: string; state: string }>();
 
   const api: BoardIssueTrackerApi = {
     kind: BOARD_TRACKER_KIND,
     capabilities: CAPABILITIES,
     finished: Stream.fromPubSub(finishes),
+    moved: Stream.fromPubSub(moves),
+    projectOf: (scope) =>
+      store.projectOf(scope).pipe(
+        Effect.map(Option.getOrNull),
+        Effect.orElseSucceed(() => null),
+      ),
 
     recordChat: Effect.fn("BoardIssueTracker.recordChat")(
       function* (input) {
@@ -553,10 +568,9 @@ export const make = Effect.gen(function* () {
           at,
         })
         .pipe(Effect.mapError(storeFailed("setState")));
-      if (wanted.name === "Done") {
-        const key = displayKey(row.scope, row.number);
-        yield* PubSub.publish(finishes, { scope: row.scope, key, at });
-      }
+      const key = displayKey(row.scope, row.number);
+      yield* PubSub.publish(moves, { scope: row.scope, key, state: wanted.name });
+      if (wanted.name === "Done") yield* PubSub.publish(finishes, { scope: row.scope, key, at });
     }),
 
     listCandidates: Effect.fn("BoardIssueTracker.listCandidates")(function* (input) {

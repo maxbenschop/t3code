@@ -20,6 +20,10 @@ ours to distribute (see [TRADEMARK.md](../TRADEMARK.md)).
   Todo). An `autopilot:review` or `autopilot:done` label, set at hand-off from the board's
   settings, makes the reactor start the reviewer itself and send findings back to the working
   thread, for at most three rounds; `done` also closes an issue that passes.
+- **Progress on the original issue** ([BoardMirror.ts](../apps/server/src/issue/BoardMirror.ts)).
+  The board lives on one Mac, so a card copied from GitHub (or Linear) shows its column on the
+  issue it came from: a status of the same name where the repository has issue statuses, an
+  `in progress` or `in review` label where it has not, and closed or reopened with the card.
 - **A Board settings page** under Settings ([BoardSettingsPanel.tsx](../apps/web/src/components/board/BoardSettingsPanel.tsx)):
   device preferences, kept in local storage like the board's last view.
 - **A Board page** in the web app ([components/board](../apps/web/src/components/board)), reached
@@ -54,7 +58,8 @@ method, and never commit `apps/web/src/i18n/translations`: the build regenerates
 The installed app is built with a local update feed (`http://localhost:47613`), served from
 `~/.t3-board/feed` by a launch agent. `fork/sync.sh` runs daily from a second launch agent:
 
-1. fetches upstream and finds the newest stable tag;
+1. takes in new commits on `origin/board` when they only add to the checkout (board changes
+   pushed from another Mac), then fetches upstream and finds the newest stable tag;
 2. merges it into the `board` branch;
 3. type-checks and runs the board's tests;
 4. builds, signs and publishes the app to the feed.

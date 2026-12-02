@@ -37,6 +37,16 @@ trap 'rm -f "$LOCK"' EXIT
 [ -z "$(git status --porcelain)" ] ||
   fail "blocked: the checkout has uncommitted changes"
 
+# Board changes pushed from another Mac come first, when they only add to this checkout.
+PULLED=""
+if git fetch --quiet "$T3_BOARD_ORIGIN" "$T3_BOARD_BRANCH" 2>/dev/null &&
+  ! git merge-base --is-ancestor "$T3_BOARD_ORIGIN/$T3_BOARD_BRANCH" HEAD &&
+  git merge-base --is-ancestor HEAD "$T3_BOARD_ORIGIN/$T3_BOARD_BRANCH"; then
+  git merge --quiet --ff-only "$T3_BOARD_ORIGIN/$T3_BOARD_BRANCH"
+  PULLED=1
+  board_log "Took in the board changes from $T3_BOARD_ORIGIN."
+fi
+
 git fetch --quiet --tags "$T3_BOARD_UPSTREAM"
 stable_tags() { git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'; }
 LATEST="$(stable_tags | head -1)"
@@ -45,7 +55,7 @@ CURRENT="$(stable_tags | while read -r tag; do
 done)"
 VERSION="${LATEST#v}"
 
-if [ "$LATEST" = "$CURRENT" ] && [ "${1:-}" != "--force" ]; then
+if [ "$LATEST" = "$CURRENT" ] && [ "${1:-}" != "--force" ] && [ -z "$PULLED" ]; then
   if [ -f "$T3_BOARD_FEED_DIR/latest-mac.yml" ] &&
     grep -q "^version: $VERSION$" "$T3_BOARD_FEED_DIR/latest-mac.yml"; then
     finish "up to date: $LATEST"

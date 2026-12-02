@@ -206,6 +206,39 @@ export function boardImportLabel(source: { readonly scope: string; readonly key:
   return `${IMPORT_LABEL_PREFIX}${source.scope.toLowerCase()}#${source.key}`;
 }
 
+/** The issue a board issue was copied from, as its import label names it. */
+export function boardImportSource(
+  labels: ReadonlyArray<string>,
+): { readonly scope: string; readonly key: string } | null {
+  for (const label of labels) {
+    const value = labelValue(label, IMPORT_LABEL_PREFIX);
+    if (value === null) continue;
+    const split = value.lastIndexOf("#");
+    if (split <= 0 || split === value.length - 1) continue;
+    return { scope: value.slice(0, split), key: value.slice(split + 1) };
+  }
+  return null;
+}
+
+/**
+ * What the board labels the original of a copied issue with while its card is in one of these
+ * columns, so people who follow that tracker see where the work stands. Used only where the
+ * tracker has no status of the same name.
+ */
+const BOARD_MIRROR_LABELS: Partial<Record<BoardStateName, string>> = {
+  "In Progress": "in progress",
+  "In Review": "in review",
+};
+
+export function boardMirrorLabel(state: string): string | null {
+  return BOARD_MIRROR_LABELS[state as BoardStateName] ?? null;
+}
+
+export function isBoardMirrorLabel(name: string): boolean {
+  const lowered = name.trim().toLowerCase();
+  return Object.values(BOARD_MIRROR_LABELS).some((label) => label === lowered);
+}
+
 /** Asks for an issue's autopilot to be turned off; a request, never stored. */
 const BOARD_AUTOPILOT_OFF_LABEL = `${AUTOPILOT_LABEL_PREFIX}off`;
 

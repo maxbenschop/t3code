@@ -9,6 +9,7 @@ import {
   boardBlockersOf,
   boardCycleOf,
   boardImportLabel,
+  isBoardMirrorLabel,
   boardPriorityOf,
   threadIssueKeyOf,
   type EnvironmentId,
@@ -90,8 +91,9 @@ export function boardCopyFields(entry: EnvironmentIssueEntry, body: string) {
     body: `${body.trim()}\n\n---\nImported from ${entry.url}`.trim(),
     labels: [
       boardImportLabel(entry),
-      // A priority or cycle label on the original carries over as the board's own.
-      ...entry.labels.map((label) => label.name),
+      // A priority or cycle label on the original carries over as the board's own. The labels
+      // the board puts on originals to show a card's column do not: the column says it.
+      ...entry.labels.map((label) => label.name).filter((name) => !isBoardMirrorLabel(name)),
     ],
     assignees: [],
   };
