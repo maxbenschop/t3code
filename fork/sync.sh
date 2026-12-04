@@ -48,16 +48,19 @@ if git fetch --quiet "$T3_BOARD_ORIGIN" "$T3_BOARD_BRANCH" 2>/dev/null &&
 fi
 
 git fetch --quiet --tags "$T3_BOARD_UPSTREAM"
-# Newest first. A nightly sorts before the stable release of its version.
+# Newest first. A nightly sorts before the stable release of its version. Read whole, not piped
+# into head: with pipefail, a reader that stops early fails the script.
 release_pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
-[ "$T3_BOARD_CHANNEL" = nightly ] && release_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+)?$'
-stable_tags() {
-  git -c versionsort.suffix=-nightly tag --list 'v[0-9]*' --sort=-v:refname | grep -E "$release_pattern"
-}
-LATEST="$(stable_tags | head -1)"
-CURRENT="$(stable_tags | while read -r tag; do
-  if git merge-base --is-ancestor "$tag" HEAD; then echo "$tag"; break; fi
-done)"
+if [ "$T3_BOARD_CHANNEL" = nightly ]; then
+  release_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+)?$'
+fi
+RELEASES="$(git -c versionsort.suffix=-nightly tag --list 'v[0-9]*' --sort=-v:refname |
+  grep -E "$release_pattern" || true)"
+LATEST="$(printf '%s\n' "$RELEASES" | sed -n 1p)"
+CURRENT=""
+while read -r tag; do
+  if [ -n "$tag" ] && git merge-base --is-ancestor "$tag" HEAD; then CURRENT="$tag"; break; fi
+done <<<"$RELEASES"
 VERSION="${LATEST#v}"
 
 if [ "$LATEST" = "$CURRENT" ] && [ "${1:-}" != "--force" ] && [ -z "$PULLED" ]; then
