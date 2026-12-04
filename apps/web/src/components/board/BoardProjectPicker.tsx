@@ -33,12 +33,12 @@ export function BoardProjectPicker({
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const choices: ReadonlyArray<BoardProjectOption> = [
-    { key: "", title: gt("All projects") },
+    { key: "", title: gt`All projects` },
     ...projects,
   ];
   const chosen = choices.find((choice) => choice.key === value) ?? null;
   const needle = query.trim().toLowerCase();
-  const searchLabel = gt("Search projects");
+  const searchLabel = gt`Search projects`;
   return (
     <Combobox
       items={choices}
@@ -59,12 +59,12 @@ export function BoardProjectPicker({
       }}
     >
       <ComboboxTrigger
-        aria-label={gt("Filter by project")}
+        aria-label={gt`Filter by project`}
         render={<Button variant="outline" />}
         className="min-w-0 max-w-72"
       >
         {value === "" ? <LayersIcon aria-hidden /> : <FolderIcon aria-hidden />}
-        <span className="truncate">{chosen?.title ?? gt("All projects")}</span>
+        <span className="truncate">{chosen?.title ?? gt`All projects`}</span>
       </ComboboxTrigger>
       <ComboboxPopup align="start" className="w-80">
         <ComboboxSearchInput

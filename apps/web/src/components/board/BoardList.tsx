@@ -89,7 +89,7 @@ export function BoardList({
             <span className="truncate text-foreground">{column.state.name}</span>
             <span className="tabular-nums">{column.cards.length}</span>
           </h2>
-          <ul aria-label={gt("{state} issues", { state: column.state.name })} className="pt-1">
+          <ul aria-label={gt`${{ state: column.state.name }} issues`} className="pt-1">
             {column.cards.map((entry) => (
               <li key={boardCardId(entry)}>
                 <BoardListRow {...rowProps(entry)} />
@@ -137,8 +137,8 @@ function BoardListRow({ showProject, blockers, focused, onOpen, ...actions }: Bo
             role="img"
             aria-label={
               presentation === null
-                ? gt("No priority")
-                : gt("{priority} priority", { priority: resolve(presentation.label) })
+                ? gt`No priority`
+                : gt`${{ priority: resolve(presentation.label) }} priority`
             }
             className={cn(
               "size-3.5 shrink-0 text-muted-foreground",

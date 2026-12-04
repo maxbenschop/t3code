@@ -177,6 +177,12 @@ export function BoardIssuePanel({
         useRightPanelStore.getState().activateSurface(BOARD_PANEL_REF, surface.id)
       }
       onCloseSurface={closeSurface}
+      onCloseSelectedSurfaces={(surfaces) =>
+        useRightPanelStore.getState().closeSurfaces(
+          BOARD_PANEL_REF,
+          surfaces.map((surface) => surface.id),
+        )
+      }
       onCloseOtherSurfaces={(surface) =>
         useRightPanelStore.getState().closeOtherSurfaces(BOARD_PANEL_REF, surface.id)
       }
@@ -184,8 +190,8 @@ export function BoardIssuePanel({
         useRightPanelStore.getState().closeSurfacesToRight(BOARD_PANEL_REF, surface.id)
       }
       onCloseAllSurfaces={() => useRightPanelStore.getState().closeAllSurfaces(BOARD_PANEL_REF)}
-      onMoveSurface={(surfaceId, toIndex) =>
-        useRightPanelStore.getState().moveSurface(BOARD_PANEL_REF, surfaceId, toIndex)
+      onMoveSurfaces={(surfaceIds, targetId) =>
+        useRightPanelStore.getState().moveSurfaces(BOARD_PANEL_REF, surfaceIds, targetId)
       }
       onCopyFilePath={() => undefined}
       onAddBrowser={() => undefined}

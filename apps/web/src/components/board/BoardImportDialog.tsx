@@ -84,12 +84,8 @@ export function BoardImportDialog({
             });
       if (created._tag === "Failure") {
         refreshIssueLists(environmentId);
-        setError(
-          gt("{key} could not be imported: {reason}", {
-            key: entry.displayKey,
-            reason: readableFailure(squashAtomCommandFailure(created), gt("the read failed.")),
-          }),
-        );
+        const reason = readableFailure(squashAtomCommandFailure(created), gt`the read failed.`);
+        setError(gt`${{ key: entry.displayKey }} could not be imported: ${{ reason }}`);
         return;
       }
     }
@@ -113,10 +109,7 @@ export function BoardImportDialog({
             <T>Import to the board</T>
           </DialogTitle>
           <DialogDescription>
-            {gt(
-              "{count, plural, one {Copies {count} open issue from {trackers} onto its project's board.} other {Copies {count} open issues from {trackers} onto their projects' boards.}}",
-              { count: batch.length, trackers },
-            )}
+            {gt`{count, plural, one {Copies ${{ count: batch.length }} open issue from ${{ trackers }} onto its project's board.} other {Copies ${{ count: batch.length }} open issues from ${{ trackers }} onto their projects' boards.}}`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -129,24 +122,14 @@ export function BoardImportDialog({
             </p>
             {candidates.length > IMPORT_LIMIT && done === null ? (
               <p>
-                {gt("The first {limit} are copied now; run it again for the rest.", {
-                  limit: IMPORT_LIMIT,
-                })}
+                {gt`The first ${{ limit: IMPORT_LIMIT }} are copied now; run it again for the rest.`}
               </p>
             ) : null}
             {done === null ? null : (
               <p role="status" className="text-foreground tabular-nums">
                 {finished
-                  ? gt(
-                      "{count, plural, one {Imported {count} issue.} other {Imported {count} issues.}}",
-                      {
-                        count: batch.length,
-                      },
-                    )
-                  : gt("Importing {current} of {total}…", {
-                      current: done + 1,
-                      total: batch.length,
-                    })}
+                  ? gt`{count, plural, one {Imported ${{ count: batch.length }} issue.} other {Imported ${{ count: batch.length }} issues.}}`
+                  : gt`Importing ${{ current: done + 1 }} of ${{ total: batch.length }}…`}
               </p>
             )}
             {error === null ? null : (

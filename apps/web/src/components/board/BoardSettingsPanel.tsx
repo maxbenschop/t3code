@@ -77,47 +77,41 @@ export function BoardSettingsPanel() {
   );
   return (
     <SettingsPageContainer>
-      <SettingsSection id="board-hand-off" title={gt("Handing an issue to an agent")}>
+      <SettingsSection id="board-hand-off" title={gt`Handing an issue to an agent`}>
         <SettingsRow
           devicePreference
           id="board-auto-send"
-          title={gt("Start right away")}
-          description={gt(
-            "Hand to agent starts the agent in the background and keeps you on the board. Off, it opens a draft thread for you to send.",
-          )}
+          title={gt`Start right away`}
+          description={gt`Hand to agent starts the agent in the background and keeps you on the board. Off, it opens a draft thread for you to send.`}
           control={
             <Switch
               checked={settings.autoSend}
               onCheckedChange={(autoSend) => setSettings({ ...settings, autoSend })}
-              aria-label={gt("Start the agent right away")}
+              aria-label={gt`Start the agent right away`}
             />
           }
         />
         <SettingsRow
           devicePreference
           id="board-close-issue"
-          title={gt("Close the issue after starting")}
-          description={gt(
-            "Starting an agent or a review from an open issue closes that issue's panel.",
-          )}
+          title={gt`Close the issue after starting`}
+          description={gt`Starting an agent or a review from an open issue closes that issue's panel.`}
           control={
             <Switch
               checked={settings.closePanel ?? true}
               onCheckedChange={(closePanel) => setSettings({ ...settings, closePanel })}
-              aria-label={gt("Close the issue after starting an agent or a review")}
+              aria-label={gt`Close the issue after starting an agent or a review`}
             />
           }
         />
         <SettingsRow
           devicePreference
           id="board-model"
-          title={gt("Model", { $context: "which AI model a handed-off issue runs on" })}
-          description={gt(
-            "What agents and reviewers started from the board run on. Without a Claude provider, the project's default is used.",
-          )}
+          title={gt({ context: "which AI model a handed-off issue runs on" })`Model`}
+          description={gt`What agents and reviewers started from the board run on. Without a Claude provider, the project's default is used.`}
           control={
             <Choice
-              label={gt("Model for agents started from the board")}
+              label={gt`Model for agents started from the board`}
               value={settings.model}
               options={MODEL_LABELS}
               onChange={(model) => setSettings({ ...settings, model })}
@@ -127,13 +121,11 @@ export function BoardSettingsPanel() {
         <SettingsRow
           devicePreference
           id="board-workspace"
-          title={gt("Where the agent works")}
-          description={gt(
-            "A worktree keeps each issue's changes on a branch of its own, so several agents can work in one project at once.",
-          )}
+          title={gt`Where the agent works`}
+          description={gt`A worktree keeps each issue's changes on a branch of its own, so several agents can work in one project at once.`}
           control={
             <Choice
-              label={gt("Where an agent started from the board works")}
+              label={gt`Where an agent started from the board works`}
               value={settings.workspace ?? FOLLOW}
               options={WORKSPACE_LABELS}
               onChange={(workspace) =>
@@ -146,18 +138,15 @@ export function BoardSettingsPanel() {
           }
         />
       </SettingsSection>
-      <SettingsSection id="board-review" title={gt("Review")}>
+      <SettingsSection id="board-review" title={gt`Review`}>
         <SettingsRow
           devicePreference
           id="board-autopilot"
-          title={gt("When the agent finishes")}
-          description={gt(
-            "An independent agent can review the work and send it back until it passes, for at most {rounds} rounds. Every verdict is a comment on the issue. Set when an issue is handed over.",
-            { rounds: 3 },
-          )}
+          title={gt`When the agent finishes`}
+          description={gt`An independent agent can review the work and send it back until it passes, for at most ${{ rounds: 3 }} rounds. Every verdict is a comment on the issue. Set when an issue is handed over.`}
           control={
             <Choice
-              label={gt("What happens when the agent finishes")}
+              label={gt`What happens when the agent finishes`}
               value={settings.autopilot ?? OFF}
               options={AUTOPILOT_LABELS}
               onChange={(next) =>
@@ -171,10 +160,8 @@ export function BoardSettingsPanel() {
         />
         <SettingsRow
           id="board-review-rules"
-          title={gt("Review rules")}
-          description={gt(
-            "A reviewer follows the REVIEW.md file in a project's repository when there is one, on top of its own checks. Put what your team always or never accepts there.",
-          )}
+          title={gt`Review rules`}
+          description={gt`A reviewer follows the REVIEW.md file in a project's repository when there is one, on top of its own checks. Put what your team always or never accepts there.`}
         />
       </SettingsSection>
     </SettingsPageContainer>

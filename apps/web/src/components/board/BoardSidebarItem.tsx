@@ -17,7 +17,7 @@ export function BoardSidebarItem() {
   const { isMobile, setOpenMobile } = useSidebar();
   const issuesSupported = useIssuesSupported();
   if (!issuesSupported) return null;
-  const label = gt("Board", { $context: "sidebar link to the kanban board of issues" });
+  const label = gt({ context: "sidebar link to the kanban board of issues" })`Board`;
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger

@@ -58,6 +58,9 @@ method, and never commit `apps/web/src/i18n/translations`: the build regenerates
 The installed app is built with a local update feed (`http://localhost:47613`), served from
 `~/.t3-board/feed` by a launch agent. `fork/sync.sh` runs daily from a second launch agent:
 
+Set `T3_BOARD_CHANNEL=nightly` in `~/.t3-board/env` to follow upstream's nightly builds as
+well as its stable releases.
+
 1. takes in new commits on `origin/board` when they only add to the checkout (board changes
    pushed from another Mac), then fetches upstream and finds the newest stable tag;
 2. merges it into the `board` branch;

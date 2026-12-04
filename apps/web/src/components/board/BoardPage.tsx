@@ -362,11 +362,8 @@ export function BoardPage() {
     if (target === null) {
       toastManager.add({
         type: "info",
-        title: gt("{tracker} has no {column} state", {
-          tracker: issueTrackerPresentation(entry.tracker).providerName,
-          column: column.name,
-        }),
-        description: gt("Import the issue to the board to move it through every column."),
+        title: gt`${{ tracker: issueTrackerPresentation(entry.tracker).providerName }} has no ${{ column: column.name }} state`,
+        description: gt`Import the issue to the board to move it through every column.`,
       });
     }
     return target;
@@ -566,10 +563,8 @@ export function BoardPage() {
     if (waitingOn.length > 0) {
       toastManager.add({
         type: "info",
-        title: gt("{key} is blocked", { key: picked.displayKey }),
-        description: gt("It waits on {keys}. Finish those first, or take them off its blockers.", {
-          keys: waitingOn.join(", "),
-        }),
+        title: gt`${{ key: picked.displayKey }} is blocked`,
+        description: gt`It waits on ${{ keys: waitingOn.join(", ") }}. Finish those first, or take them off its blockers.`,
       });
       return;
     }
@@ -661,7 +656,7 @@ export function BoardPage() {
       }
       toastManager.add({
         type: "success",
-        title: gt("Handed {key} back to its agent", { key: entry.displayKey }),
+        title: gt`Handed ${{ key: entry.displayKey }} back to its agent`,
       });
       refreshIssueLists(entry.environmentId);
       return;
@@ -690,7 +685,7 @@ export function BoardPage() {
     });
     toastManager.add({
       type: "success",
-      title: gt("Handed {key} to an agent", { key: entry.displayKey }),
+      title: gt`Handed ${{ key: entry.displayKey }} to an agent`,
     });
     refreshIssueLists(entry.environmentId);
   };
@@ -731,8 +726,8 @@ export function BoardPage() {
     }
     toastManager.add({
       type: "success",
-      title: gt("Approved {key}", { key: entry.displayKey }),
-      description: gt("Its agent is merging it, and marks it done when that is through."),
+      title: gt`Approved ${{ key: entry.displayKey }}`,
+      description: gt`Its agent is merging it, and marks it done when that is through.`,
     });
   };
 
@@ -745,8 +740,8 @@ export function BoardPage() {
     if (told === null) {
       toastManager.add({
         type: "info",
-        title: gt("No agent thread is linked to {key}", { key: entry.displayKey }),
-        description: gt("Hand it to an agent to finish shipping it, or mark it done."),
+        title: gt`No agent thread is linked to ${{ key: entry.displayKey }}`,
+        description: gt`Hand it to an agent to finish shipping it, or mark it done.`,
       });
       return;
     }
@@ -756,8 +751,8 @@ export function BoardPage() {
     }
     toastManager.add({
       type: "success",
-      title: gt("Fixing and shipping {key}", { key: entry.displayKey }),
-      description: gt("Its agent fixes what stopped the merge, then ships it."),
+      title: gt`Fixing and shipping ${{ key: entry.displayKey }}`,
+      description: gt`Its agent fixes what stopped the merge, then ships it.`,
     });
   };
 
@@ -799,8 +794,8 @@ export function BoardPage() {
     }
     toastManager.add({
       type: "success",
-      title: gt("Changes requested on {key}", { key: entry.displayKey }),
-      ...(told === null ? {} : { description: gt("Its agent is fixing it.") }),
+      title: gt`Changes requested on ${{ key: entry.displayKey }}`,
+      ...(told === null ? {} : { description: gt`Its agent is fixing it.` }),
     });
   };
 
@@ -837,8 +832,8 @@ export function BoardPage() {
     }
     toastManager.add({
       type: "success",
-      title: gt("Reviewing {key}", { key: entry.displayKey }),
-      description: gt("It comments on the issue, which goes back to Todo if changes are needed."),
+      title: gt`Reviewing ${{ key: entry.displayKey }}`,
+      description: gt`It comments on the issue, which goes back to Todo if changes are needed.`,
     });
   };
 
@@ -943,8 +938,8 @@ export function BoardPage() {
 
   const body = !issuesSupported ? (
     <PullRequestsUnavailableState
-      title={gt("Board unavailable")}
-      error={gt("Update this environment's T3 Code server to use the board.")}
+      title={gt`Board unavailable`}
+      error={gt`Update this environment's T3 Code server to use the board.`}
     />
   ) : noneAnswered && isPending ? (
     <PullRequestListGhost />
@@ -1002,7 +997,7 @@ export function BoardPage() {
             reserveNativeControls={!panelOpen}
             className="relative bg-background"
           >
-            <WorkspaceBreadcrumb ariaLabel={gt("Board breadcrumb")}>
+            <WorkspaceBreadcrumb ariaLabel={gt`Board breadcrumb`}>
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate">
                   <T context="page title, kanban board of issues">Board</T>
@@ -1032,20 +1027,17 @@ export function BoardPage() {
             <div data-board-search className="min-w-48 flex-1 sm:max-w-sm">
               <PullRequestSearchInput
                 value={search.q ?? ""}
-                label={gt("Search the board")}
-                placeholder={gt("Search the board")}
+                label={gt`Search the board`}
+                placeholder={gt`Search the board`}
                 onChange={(q) => updateSearch({ q: q || undefined })}
                 onSubmit={(q) => updateSearch({ q: q || undefined })}
               />
             </div>
             {cycles.length > 0 || search.cycle !== undefined ? (
               <Menu>
-                <MenuTrigger
-                  aria-label={gt("Filter by cycle")}
-                  render={<Button variant="outline" />}
-                >
+                <MenuTrigger aria-label={gt`Filter by cycle`} render={<Button variant="outline" />}>
                   <RefreshCwIcon aria-hidden />
-                  <span className="truncate">{search.cycle ?? gt("All cycles")}</span>
+                  <span className="truncate">{search.cycle ?? gt`All cycles`}</span>
                 </MenuTrigger>
                 <MenuPopup align="start">
                   <MenuRadioGroup
@@ -1069,14 +1061,14 @@ export function BoardPage() {
               </Menu>
             ) : null}
             <Menu>
-              <MenuTrigger aria-label={gt("Sort the board")} render={<Button variant="outline" />}>
+              <MenuTrigger aria-label={gt`Sort the board`} render={<Button variant="outline" />}>
                 <ArrowDownUpIcon aria-hidden />
                 <span className="truncate">
                   {search.boardSort === "priority"
-                    ? gt("Priority", { $context: "sort order, most pressing first" })
+                    ? gt({ context: "sort order, most pressing first" })`Priority`
                     : search.boardSort === "updated"
-                      ? gt("Recently updated")
-                      : gt("Number", { $context: "sort order, lowest issue number first" })}
+                      ? gt`Recently updated`
+                      : gt({ context: "sort order, lowest issue number first" })`Number`}
                 </span>
               </MenuTrigger>
               <MenuPopup align="start">
@@ -1101,7 +1093,7 @@ export function BoardPage() {
               </MenuPopup>
             </Menu>
             <ToggleGroup
-              aria-label={gt("Board layout")}
+              aria-label={gt`Board layout`}
               value={[view]}
               onValueChange={(next) => {
                 const value = next[0];
@@ -1110,11 +1102,11 @@ export function BoardPage() {
                 }
               }}
             >
-              <Toggle value="board" aria-label={gt("Board layout: columns")}>
+              <Toggle value="board" aria-label={gt`Board layout: columns`}>
                 <SquareKanbanIcon aria-hidden />
                 <T context="layout, issues as kanban columns">Board</T>
               </Toggle>
-              <Toggle value="list" aria-label={gt("Board layout: list")}>
+              <Toggle value="list" aria-label={gt`Board layout: list`}>
                 <ListIcon aria-hidden />
                 <T context="layout, issues as rows">List</T>
               </Toggle>
@@ -1125,16 +1117,16 @@ export function BoardPage() {
                 <Button
                   size="icon"
                   variant="outline"
-                  aria-label={gt("Keyboard shortcuts")}
+                  aria-label={gt`Keyboard shortcuts`}
                   onClick={() => setShowingShortcuts(true)}
                 >
                   <KeyboardIcon />
                 </Button>
               }
-              label={gt("Keyboard shortcuts (?)")}
+              label={gt`Keyboard shortcuts (?)`}
             />
             <Menu>
-              <MenuTrigger aria-label={gt("Board sources")} render={<Button variant="outline" />}>
+              <MenuTrigger aria-label={gt`Board sources`} render={<Button variant="outline" />}>
                 <LayersIcon aria-hidden />
                 <T context="button, chooses which trackers the board shows">Sources</T>
               </MenuTrigger>
@@ -1153,10 +1145,7 @@ export function BoardPage() {
                   onClick={() => setImporting(true)}
                 >
                   <DownloadIcon />
-                  {gt(
-                    "{count, plural, =0 {Nothing to import} one {Import {count} issue to the board…} other {Import {count} issues to the board…}}",
-                    { count: importable.length },
-                  )}
+                  {gt`{count, plural, =0 {Nothing to import} one {Import ${{ count: importable.length }} issue to the board…} other {Import ${{ count: importable.length }} issues to the board…}}`}
                 </MenuItem>
               </MenuPopup>
             </Menu>
@@ -1165,18 +1154,18 @@ export function BoardPage() {
                 <Button
                   size="icon"
                   variant="outline"
-                  aria-label={gt("Board settings")}
+                  aria-label={gt`Board settings`}
                   onClick={() => void navigate({ to: "/settings/board" })}
                 >
                   <Settings2Icon />
                 </Button>
               }
-              label={gt("Board settings")}
+              label={gt`Board settings`}
             />
             <Button
               size="icon"
               variant="outline"
-              aria-label={gt("Refresh the board")}
+              aria-label={gt`Refresh the board`}
               onClick={refresh}
               disabled={isPending}
             >
@@ -1284,9 +1273,7 @@ export function BoardPage() {
               {canBoardReview(issue) || blockersOf(issue).length === 0 ? null : (
                 <p className="flex w-full items-center gap-1.5 pb-1 text-xs text-warning-foreground">
                   <BanIcon aria-hidden className="size-3.5 shrink-0" />
-                  {gt("Blocked by {keys}. Hand it to an agent once those are done.", {
-                    keys: blockersOf(issue).join(", "),
-                  })}
+                  {gt`Blocked by ${{ keys: blockersOf(issue).join(", ") }}. Hand it to an agent once those are done.`}
                 </p>
               )}
               {canBoardReview(issue) ? null : (
@@ -1389,7 +1376,7 @@ function BoardColumnView({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("New issue in {state}", { state: state.name })}
+            aria-label={gt`New issue in ${{ state: state.name }}`}
             onClick={onAdd}
           >
             <PlusIcon />

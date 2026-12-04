@@ -48,7 +48,7 @@ export function BoardChangesDialog({
           }}
         >
           <DialogHeader>
-            <DialogTitle>{gt("Request changes on {key}", { key: issueKey })}</DialogTitle>
+            <DialogTitle>{gt`Request changes on ${{ key: issueKey }}`}</DialogTitle>
             <DialogDescription>
               {hasAgent ? (
                 <T>

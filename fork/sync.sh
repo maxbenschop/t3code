@@ -48,7 +48,12 @@ if git fetch --quiet "$T3_BOARD_ORIGIN" "$T3_BOARD_BRANCH" 2>/dev/null &&
 fi
 
 git fetch --quiet --tags "$T3_BOARD_UPSTREAM"
-stable_tags() { git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'; }
+# Newest first. A nightly sorts before the stable release of its version.
+release_pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
+[ "$T3_BOARD_CHANNEL" = nightly ] && release_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+\.[0-9]+)?$'
+stable_tags() {
+  git -c versionsort.suffix=-nightly tag --list 'v[0-9]*' --sort=-v:refname | grep -E "$release_pattern"
+}
 LATEST="$(stable_tags | head -1)"
 CURRENT="$(stable_tags | while read -r tag; do
   if git merge-base --is-ancestor "$tag" HEAD; then echo "$tag"; break; fi

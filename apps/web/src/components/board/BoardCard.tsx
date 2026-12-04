@@ -35,7 +35,7 @@ import {
   Undo2Icon,
   type LucideIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { memo, useEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
@@ -73,11 +73,11 @@ import {
 import type { BoardModelChoice } from "./boardHandOff.logic";
 
 export const BOARD_PRIORITY_PRESENTATION = {
-  urgent: { label: msg("Urgent", { $context: "issue priority" }), Icon: CircleAlertIcon },
-  high: { label: msg("High", { $context: "issue priority" }), Icon: SignalHighIcon },
-  medium: { label: msg("Medium", { $context: "issue priority" }), Icon: SignalMediumIcon },
-  low: { label: msg("Low", { $context: "issue priority" }), Icon: SignalLowIcon },
-} as const satisfies Record<BoardPriority, { label: string; Icon: LucideIcon }>;
+  urgent: { label: msg({ context: "issue priority" })`Urgent`, Icon: CircleAlertIcon },
+  high: { label: msg({ context: "issue priority" })`High`, Icon: SignalHighIcon },
+  medium: { label: msg({ context: "issue priority" })`Medium`, Icon: SignalMediumIcon },
+  low: { label: msg({ context: "issue priority" })`Low`, Icon: SignalLowIcon },
+} as const satisfies Record<BoardPriority, { label: string | Msg; Icon: LucideIcon }>;
 
 const NO_PRIORITY = "none";
 const NO_CYCLE = "";
@@ -170,8 +170,8 @@ function BoardCardBody({
             role="img"
             aria-label={
               presentation === null
-                ? gt("No priority")
-                : gt("{priority} priority", { priority: resolve(presentation.label) })
+                ? gt`No priority`
+                : gt`${{ priority: resolve(presentation.label) }} priority`
             }
             className={cn("size-3.5 shrink-0", priority === "urgent" && "text-destructive")}
           />
@@ -230,7 +230,7 @@ function BoardCardBody({
             </span>
           ) : linkedThreads !== undefined ? (
             <span className="inline-flex items-center gap-0.5 tabular-nums">
-              <MessagesSquareIcon role="img" aria-label={gt("Linked threads")} className="size-3" />
+              <MessagesSquareIcon role="img" aria-label={gt`Linked threads`} className="size-3" />
               {linkedThreads.count}
             </span>
           ) : null}
@@ -337,13 +337,13 @@ export function BoardCardActions({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Open the thread working on {key}", { key: entry.displayKey })}
+              aria-label={gt`Open the thread working on ${{ key: entry.displayKey }}`}
               onClick={() => onOpenThread(entry)}
             >
               <MessagesSquareIcon />
             </Button>
           }
-          label={gt("Open thread")}
+          label={gt`Open thread`}
         />
       )}
       {canBoardReview(entry) ? (
@@ -352,13 +352,13 @@ export function BoardCardActions({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Review {key} with AI", { key: entry.displayKey })}
+              aria-label={gt`Review ${{ key: entry.displayKey }} with AI`}
               onClick={() => onReview(entry)}
             >
               <ScanSearchIcon />
             </Button>
           }
-          label={gt("Review with AI")}
+          label={gt`Review with AI`}
         />
       ) : null}
       <SharedTooltipTrigger
@@ -366,17 +366,17 @@ export function BoardCardActions({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Hand {key} to an agent", { key: entry.displayKey })}
+            aria-label={gt`Hand ${{ key: entry.displayKey }} to an agent`}
             onClick={() => onStartThread(entry)}
           >
             <BotIcon />
           </Button>
         }
-        label={gt("Hand to agent")}
+        label={gt`Hand to agent`}
       />
       <Menu>
         <MenuTrigger
-          aria-label={gt("Actions for {key}", { key: entry.displayKey })}
+          aria-label={gt`Actions for ${{ key: entry.displayKey }}`}
           render={<Button size="icon-xs" variant="ghost" />}
         >
           <EllipsisIcon />

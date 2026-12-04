@@ -11,6 +11,8 @@ T3_BOARD_FEED_PORT="${T3_BOARD_FEED_PORT:-47613}"
 # The branch that carries the board on top of upstream.
 T3_BOARD_BRANCH="${T3_BOARD_BRANCH:-board}"
 T3_BOARD_UPSTREAM="${T3_BOARD_UPSTREAM:-upstream}"
+# Which upstream releases to follow: "stable" tags only, or "nightly" builds as well.
+T3_BOARD_CHANNEL="${T3_BOARD_CHANNEL:-stable}"
 # Where the board branch is shared; its new commits are taken in when they only add to ours.
 T3_BOARD_ORIGIN="${T3_BOARD_ORIGIN:-origin}"
 # What Finder and the Dock call this build, to tell it from the official app.

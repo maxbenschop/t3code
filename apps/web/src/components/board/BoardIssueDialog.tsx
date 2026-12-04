@@ -88,7 +88,7 @@ export function BoardIssueDialog({
     if (created._tag === "Failure") {
       setSaving(false);
       setError(
-        readableFailure(squashAtomCommandFailure(created), gt("The issue could not be created.")),
+        readableFailure(squashAtomCommandFailure(created), gt`The issue could not be created.`),
       );
       return;
     }
@@ -119,7 +119,7 @@ export function BoardIssueDialog({
             <DialogTitle>
               <T>New issue</T>
             </DialogTitle>
-            <DialogDescription>{gt("It starts in {state}.", { state })}</DialogDescription>
+            <DialogDescription>{gt`It starts in ${{ state }}.`}</DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <div className="flex flex-col gap-4">
@@ -158,7 +158,7 @@ export function BoardIssueDialog({
                   required
                   maxLength={1024}
                   value={title}
-                  placeholder={gt("What needs doing?")}
+                  placeholder={gt`What needs doing?`}
                   onChange={(event) => setTitle(event.target.value)}
                 />
               </div>
@@ -170,7 +170,7 @@ export function BoardIssueDialog({
                   id={`${id}-body`}
                   rows={5}
                   value={body}
-                  placeholder={gt("Markdown is supported.")}
+                  placeholder={gt`Markdown is supported.`}
                   onChange={(event) => setBody(event.target.value)}
                 />
               </div>
@@ -180,7 +180,7 @@ export function BoardIssueDialog({
                   <Select
                     value={priority}
                     items={{
-                      [NO_PRIORITY]: gt("No priority"),
+                      [NO_PRIORITY]: gt`No priority`,
                       ...Object.fromEntries(
                         BOARD_PRIORITIES.map((candidate) => [
                           candidate,
@@ -217,7 +217,7 @@ export function BoardIssueDialog({
                     id={`${id}-cycle`}
                     maxLength={60}
                     value={cycle}
-                    placeholder={gt("Sprint 4", { $context: "example name of a cycle" })}
+                    placeholder={gt({ context: "example name of a cycle" })`Sprint 4`}
                     onChange={(event) => setCycle(event.target.value)}
                   />
                 </div>
